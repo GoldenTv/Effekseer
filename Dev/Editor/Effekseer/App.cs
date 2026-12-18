@@ -14,6 +14,7 @@ namespace Effekseer
 	public class App : Application
 	{
 		swig.DeviceType deviceType;
+		internal Mcp.EditorServer McpServer { get; set; }
 
 		protected override void OnInitialize()
 		{
@@ -70,6 +71,7 @@ namespace Effekseer
 
 		protected override void OnUpdate()
 		{
+			McpServer?.Update();
 		}
 
 		protected override void OnTerminate()

@@ -49,8 +49,40 @@ namespace Effekseer.IO
 			}
 
 			DateTime lastWriteTime = File.GetLastWriteTime(path);
-			Data.NodeRoot rootNode = Core.LoadFromFile(path);
+			return AddEffect(Core.LoadFromFile(path), path, lastWriteTime);
+		}
 
+		public void AddLiveEffect()
+		{
+			var root = Core.Root;
+			var original = root.GetFullPath();
+			try
+			{
+				if (string.IsNullOrEmpty(original)) root.SetFullPath(Path.GetFullPath("effect.efkefc"));
+				var name = Path.ChangeExtension(root.GetFullPath(), ".efkefc");
+				AddEffect(root, name, DateTime.Now);
+				foreach (var file in ResourceFiles)
+				{
+					// Package import combines each path with the chosen extraction directory.
+					var relative = file.RelativePath.Replace('\\', '/');
+					if (Path.IsPathRooted(relative) || relative.Split('/').Contains(".."))
+					{
+						file.RelativePath = $"Resources/{file.HashName}/{Path.GetFileName(relative)}";
+					}
+				}
+			}
+			finally
+			{
+				root.SetFullPath(original);
+			}
+		}
+
+		FileInfo AddEffect(NodeRoot rootNode, string path, DateTime lastWriteTime)
+		{
+			// Packaging replaces resource paths with hashes. Restore every live reference even on failure.
+			var resourcePaths = Utils.Misc.FindResourcePaths(rootNode, Binary.ExporterVersion.Latest);
+			var originalPaths = resourcePaths.All.SelectMany(paths => paths).Distinct()
+				.ToDictionary(resource => resource, resource => resource.AbsolutePath);
 			var backedupDelegate = Core.OnFileLoaded;
 
 			try
@@ -63,8 +95,7 @@ namespace Effekseer.IO
 				};
 
 				// Load all dependent resource files
-				var resourcePaths = Utils.Misc.FindResourcePaths(rootNode, Binary.ExporterVersion.Latest);
-				var dependencies = AddEffectDependencies(resourcePaths);
+				var dependencies = AddEffectDependencies(resourcePaths, path);
 
 				Func<string, string> convertLoadingFilePath = (string convertedPath) =>
 				{
@@ -88,7 +119,7 @@ namespace Effekseer.IO
 
 				var efkefc = new EfkEfc();
 				efkefc.RootNode = rootNode;
-				efkefc.EditorData = Core.SaveAsXmlDocument(rootNode);
+				efkefc.EditorData = Core.CreateXmlDocument(rootNode);
 
 				file.Data = efkefc.Save(binaryExporter);
 				file.HashName = ComputeHashName(file.Data);
@@ -102,6 +133,10 @@ namespace Effekseer.IO
 			finally
 			{
 				Core.OnFileLoaded = backedupDelegate;
+				foreach (var item in originalPaths)
+				{
+					item.Key.SetAbsolutePathDirectly(item.Value, true);
+				}
 			}
 		}
 
@@ -134,7 +169,7 @@ namespace Effekseer.IO
 			return file;
 		}
 
-		private FileInfo[] AddEffectDependencies(Utils.ResourcePaths resourcePaths)
+		private FileInfo[] AddEffectDependencies(Utils.ResourcePaths resourcePaths, string effectPath)
 		{
 			HashSet<FileInfo> dependencies = new HashSet<FileInfo>();
 			for (int i = 0; i < resourcePaths.All.Length; i++)
@@ -159,7 +194,7 @@ namespace Effekseer.IO
 
 					if (file != null)
 					{
-						file.Dependencies = AddResourceDependencies(file, resource);
+						file.Dependencies = AddResourceDependencies(file, resource, effectPath);
 
 						dependencies.Add(file);
 
@@ -170,7 +205,7 @@ namespace Effekseer.IO
 			return dependencies.ToArray();
 		}
 
-		private FileInfo[] AddResourceDependencies(FileInfo file, Data.Value.Path resource)
+		private FileInfo[] AddResourceDependencies(FileInfo file, Data.Value.Path resource, string effectPath)
 		{
 			if (resource is Data.Value.PathForModel)
 			{
@@ -211,9 +246,8 @@ namespace Effekseer.IO
 
 					bool result = ReplaceMaterialPaths(material, (path) =>
 					{
-						FileInfo subfile = AddResource(
-							Utils.Misc.GetAbsolutePath(resource.AbsolutePath, path),
-							path, FileType.Texture);
+						var texture = Utils.Misc.GetAbsolutePath(resource.AbsolutePath, path);
+						FileInfo subfile = AddResource(texture, Utils.Misc.GetRelativePath(effectPath, texture), FileType.Texture);
 
 						if (subfile != null)
 						{

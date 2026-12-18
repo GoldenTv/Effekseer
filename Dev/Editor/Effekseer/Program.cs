@@ -29,6 +29,7 @@ namespace Effekseer
 			}
 
 			bool gui = true;
+			bool enableMcp = false;
 			string input = string.Empty;
 			string output = string.Empty;
 			string format = "efk";
@@ -41,6 +42,10 @@ namespace Effekseer
 				if (args[i] == "-cui")
 				{
 					gui = false;
+				}
+				else if (args[i] == "--mcp")
+				{
+					enableMcp = true;
 				}
 				else if (args[i] == "-in")
 				{
@@ -94,13 +99,13 @@ namespace Effekseer
 
 			if (System.Diagnostics.Debugger.IsAttached)
 			{
-				return Exec(gui, input, output, export, format, magnification, materialCache);
+				return Exec(gui, enableMcp, input, output, export, format, magnification, materialCache);
 			}
 			else
 			{
 				try
 				{
-					return Exec(gui, input, output, export, format, magnification, materialCache);
+					return Exec(gui, enableMcp, input, output, export, format, magnification, materialCache);
 				}
 				catch (Exception e)
 				{
@@ -111,7 +116,7 @@ namespace Effekseer
 			return 1;
 		}
 
-		static int Exec(bool gui, string input, string output, string export, string format, float magnification, bool materialCache)
+		static int Exec(bool gui, bool enableMcp, string input, string output, string export, string format, float magnification, bool materialCache)
 		{
 			var app = new App();
 			if (!app.Initialize(gui))
@@ -184,6 +189,20 @@ namespace Effekseer
 
 			if (gui)
 			{
+				using var server = enableMcp ? new Mcp.EditorServer() : null;
+				if (server != null)
+				{
+					try
+					{
+						server.Start();
+						app.McpServer = server;
+					}
+					catch (IOException e)
+					{
+						swig.GUIManager.show(e.Message, "MCP startup failed", swig.DialogStyle.Warning, swig.DialogButtons.OK);
+					}
+				}
+
 				app.Run();
 			}
 

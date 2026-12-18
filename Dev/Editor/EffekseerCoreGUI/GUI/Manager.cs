@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using Effekseer.swig;
@@ -145,6 +146,25 @@ namespace Effekseer.GUI
 		public static HardwareDevice HardwareDevice { get; private set; }
 
 		public static swig.RenderImage MainViewImage;
+
+		[DllImport("Viewer", CallingConvention = CallingConvention.Cdecl)]
+		static extern int CaptureViewportPng(HandleRef device, HandleRef view, [Out] byte[] output, int capacity);
+
+		public static ReadOnlyMemory<byte> CaptureViewport()
+		{
+			var pixels = (long)MainViewImage.GetWidth() * MainViewImage.GetHeight();
+			if (pixels <= 0 || pixels > 16 * 1024 * 1024)
+			{
+				throw new InvalidOperationException("Open the viewport and keep its size below 16 megapixels.");
+			}
+
+			var buffer = new byte[pixels * 5 + 1024];
+			var size = CaptureViewportPng(swig.GraphicsDevice.getCPtr(HardwareDevice.GraphicsDevice),
+				swig.RenderImage.getCPtr(MainViewImage), buffer, buffer.Length);
+			if (size == 0) throw new InvalidOperationException("Could not capture the rendered viewport.");
+			return buffer.AsMemory(0, size);
+		}
+
 		public static swig.MainWindow MainWindow;
 		public static swig.IO IO;
 		static ManagerIOCallback ioCallback;

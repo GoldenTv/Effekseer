@@ -52,6 +52,9 @@ namespace Effekseer.Command
 		/// </summary>
 		static bool isCombinedMode = false;
 
+		public static int UndoCount => cmds_ind + (isCombinedMode ? 1 : 0);
+		public static int RedoCount => cmds.Count - cmds_ind;
+
 		/// <summary>
 		/// 結合コマンドを変換するメソッドを追加する。
 		/// </summary>

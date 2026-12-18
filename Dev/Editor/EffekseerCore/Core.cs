@@ -618,7 +618,20 @@ namespace Effekseer
 			}
 		}
 
-		public static System.Xml.XmlDocument SaveAsXmlDocument(Data.NodeRoot rootNode)
+		public static XmlDocument SaveAsXmlDocument(NodeRoot rootNode)
+		{
+			var document = CreateXmlDocument(rootNode);
+			NotifySaved();
+			return document;
+		}
+
+		static void NotifySaved()
+		{
+			IsChanged = false;
+			OnAfterSave?.Invoke(null, null);
+		}
+
+		internal static XmlDocument CreateXmlDocument(NodeRoot rootNode)
 		{
 			System.Xml.XmlDocument doc = new System.Xml.XmlDocument();
 
@@ -659,13 +672,6 @@ namespace Effekseer
 
 			var dec = doc.CreateXmlDeclaration("1.0", "utf-8", null);
 			doc.InsertBefore(dec, project_root);
-
-			IsChanged = false;
-
-			if (OnAfterSave != null)
-			{
-				OnAfterSave(null, null);
-			}
 
 			return doc;
 		}
@@ -708,6 +714,24 @@ namespace Effekseer
 			NodeRoot nodeRoot = LoadFromXml(document, originalPath);
 			Root = nodeRoot;
 			OnAfterLoad?.Invoke(null, null);
+		}
+
+		// Serialize references relative to the final file. Commit editor state only after the writer succeeds.
+		public static void SaveTo(string path, Action<byte[]> write)
+		{
+			var previous = Root.GetFullPath();
+			try
+			{
+				Root.SetFullPath(System.IO.Path.GetFullPath(path));
+				var effect = new EfkEfc { RootNode = Root, EditorData = CreateXmlDocument(Root) };
+				write(effect.Save(new Binary.Exporter()));
+			}
+			catch
+			{
+				Root.SetFullPath(previous);
+				throw;
+			}
+			NotifySaved();
 		}
 
 		public static void SaveTo(string path)

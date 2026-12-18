@@ -1,4 +1,6 @@
 #include "GraphicsDevice.h"
+#include <EffekseerToolRuntime/RenderImage.h>
+#include <png.h>
 
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/spdlog.h>
@@ -80,3 +82,53 @@ std::shared_ptr<GraphicsDevice> GraphicsDevice::Create(void* handle, int width, 
 }
 
 } // namespace Effekseer::Tool
+
+// The two handles have the same shared_ptr representation as the viewer's SWIG bindings.
+extern "C"
+#ifdef _WIN32
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+int32_t CaptureViewportPng(const std::shared_ptr<Effekseer::Tool::GraphicsDevice>* device,
+						  const std::shared_ptr<Effekseer::ToolRuntime::RenderImage>* view,
+						  uint8_t* output,
+						  int32_t capacity) noexcept
+{
+	if (!device || !*device || !view || !*view || !(*view)->GetTexture() || !output || capacity <= 0)
+	{
+		return 0;
+	}
+
+	try
+	{
+		png_image image{};
+		image.version = PNG_IMAGE_VERSION;
+		image.width = (*view)->GetWidth();
+		image.height = (*view)->GetHeight();
+		image.format = PNG_FORMAT_RGBA;
+		image.flags = PNG_IMAGE_FLAG_FAST;
+
+		std::vector<Effekseer::Color> pixels;
+		(*device)->GetGraphics()->SaveTexture((*view)->GetTexture(), pixels);
+		if (pixels.empty() || pixels.size() != static_cast<size_t>(image.width) * image.height)
+		{
+			return 0;
+		}
+
+		// The viewport is displayed over an opaque background, even for additive particles.
+		for (auto& pixel : pixels)
+		{
+			pixel.A = 255;
+		}
+
+		png_alloc_size_t size = capacity;
+		const bool success = png_image_write_to_memory(&image, output, &size, 0, pixels.data(), 0, nullptr) != 0;
+		png_image_free(&image);
+		return success ? static_cast<int32_t>(size) : 0;
+	}
+	catch (...)
+	{
+		return 0;
+	}
+}

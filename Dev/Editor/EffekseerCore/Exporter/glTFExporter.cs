@@ -17,6 +17,7 @@ namespace Effekseer.Exporter
 	{
 		public glTFExporterFormat Format = glTFExporterFormat.glTF;
 		public bool IsContainedTextureAsBinary = false;
+		public bool UseGltf2 = false;
 		public float Scale = 1.0f;
 		public float ExternalScale = 1.0f;
 
@@ -75,7 +76,25 @@ namespace Effekseer.Exporter
 				bufferView.Value.buffer = 0;
 			}
 
-			gltf.Add("bufferViews", bufferViews);
+			if (option.UseGltf2)
+			{
+				gltf.Add("asset", new { version = "2.0", generator = "Effekseer" });
+				gltf["buffers"] = option.Format == glTFExporterFormat.glb
+					? new object[] { new { buffer.byteLength } }
+					: new object[] { new { buffer.byteLength, uri = Uri.EscapeDataString(buffer.uri) } };
+				// Effekseer references views by name. glTF 2 stores the views in an array.
+				gltf.Add("bufferViews", bufferViews.Select(entry => new
+				{
+					name = entry.Key,
+					entry.Value.buffer,
+					entry.Value.byteLength,
+					entry.Value.byteOffset
+				}).ToArray());
+			}
+			else
+			{
+				gltf.Add("bufferViews", bufferViews);
+			}
 
 			string json = JsonConvert.SerializeObject(gltf, Formatting.Indented);
 
@@ -86,7 +105,11 @@ namespace Effekseer.Exporter
 			}
 			else
 			{
-				var jsonBuffer = Encoding.ASCII.GetBytes(json);
+				var jsonBuffer = Encoding.UTF8.GetBytes(json);
+				int jsonLength = jsonBuffer.Length;
+				Array.Resize(ref jsonBuffer, (jsonLength + 3) & ~3);
+				for (int i = jsonLength; i < jsonBuffer.Length; i++) jsonBuffer[i] = 0x20;
+				while (internalBuffer.Count % 4 != 0) internalBuffer.Add(0);
 				List<byte[]> exported = new List<byte[]>();
 				exported.Add(Encoding.ASCII.GetBytes("glTF").Take(4).ToArray());
 				exported.Add(BitConverter.GetBytes(2));
@@ -108,6 +131,10 @@ namespace Effekseer.Exporter
 
 		void AddBufferView(string name, byte[] buffer)
 		{
+			// A texture can be used in several slots, for example as both color and normal data.
+			if (bufferViews.ContainsKey(name)) return;
+
+			while (internalBuffer.Count % 4 != 0) internalBuffer.Add(0);
 			int offset = internalBuffer.Count;
 			int length = buffer.Length;
 

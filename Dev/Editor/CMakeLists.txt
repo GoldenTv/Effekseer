@@ -77,6 +77,7 @@ file(
   Effekseer/GUI/*.cs
   Effekseer/GUI/Dock/*.cs
   Effekseer/GUI/Menu/*.cs
+  Effekseer/Mcp/*.cs
   Effekseer/Properties/*.cs
   Effekseer/Utils/*.cs
   Effekseer/GUI/Dock/Collisions.cs
@@ -85,6 +86,10 @@ file(
 list(APPEND files Effekseer/GUI/Dock/Environment.cs)
 
 add_executable(EffekseerEditor ${files})
+set_property(TARGET EffekseerEditor PROPERTY VS_PACKAGE_REFERENCES
+             "ModelContextProtocol.AspNetCore_1.4.2")
+set_property(TARGET EffekseerEditor PROPERTY VS_GLOBAL_UserRuntimeConfig
+             "${CMAKE_CURRENT_SOURCE_DIR}/Effekseer/runtimeconfig.template.json")
 
 set_target_properties(
   EffekseerEditor PROPERTIES DOTNET_SDK "Microsoft.NET.Sdk"
