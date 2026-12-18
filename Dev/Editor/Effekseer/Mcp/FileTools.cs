@@ -13,6 +13,120 @@ namespace Effekseer.Mcp
 	internal sealed partial class EditorTools
 	{
 		public sealed record FileResult(string Path, long Bytes, string Sidecar, bool IsChanged);
+		public sealed record ImportResult(string ExtractDirectory, string[] Effects, string[] Resources, string OpenedEffect, bool IsChanged);
+
+		static void EnsureCanReplaceDocument(bool discardChanges)
+		{
+			if (Core.IsChanged && !discardChanges)
+				throw new McpException("The current effect has unsaved changes. Save first or set discardChanges to true.");
+		}
+
+		static string SafeCombineUnder(string rootDir, string relativePath)
+		{
+			var normalized = (relativePath ?? string.Empty).Replace('\\', '/');
+			if (string.IsNullOrWhiteSpace(normalized) || Path.IsPathRooted(relativePath) || Path.IsPathRooted(normalized) ||
+				normalized.Split('/').Any(part => part == ".." || part.Length == 0 || part.Contains(':')))
+				throw new McpException($"Package contains unsafe path: {relativePath}");
+			var fullRoot = Path.GetFullPath(rootDir);
+			var rootPrefix = fullRoot.EndsWith(Path.DirectorySeparatorChar) ? fullRoot : fullRoot + Path.DirectorySeparatorChar;
+			var destination = Path.GetFullPath(Path.Combine(fullRoot, normalized.Replace('/', Path.DirectorySeparatorChar)));
+			if (!destination.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+				throw new McpException($"Package path escapes extract directory: {relativePath}");
+			return destination;
+		}
+
+		[McpServerTool(Name = "new_effect", Destructive = true, OpenWorld = false, UseStructuredContent = true)]
+		[Description("Create a new blank effect in the editor. Fails if the active effect has unsaved changes unless discardChanges is true.")]
+		public Task<EffectSnapshot> NewEffect(CancellationToken cancellationToken, bool discardChanges = false)
+		{
+			return editor.InvokeAsync(() =>
+			{
+				EnsureCanReplaceDocument(discardChanges);
+				Core.New();
+				return new EffectSnapshot(FileName, Core.IsChanged,
+					Walk(Core.Root).Select(entry => Describe(entry.Node, entry.Path)).ToList());
+			}, cancellationToken);
+		}
+
+		[McpServerTool(Name = "open_effect", Destructive = true, OpenWorld = false, UseStructuredContent = true)]
+		[Description("Open an existing .efkefc or .efkproj file in the editor. Fails if the active effect has unsaved changes unless discardChanges is true.")]
+		public Task<EffectSnapshot> OpenEffect(string path, CancellationToken cancellationToken, bool discardChanges = false)
+		{
+			return editor.InvokeAsync(() =>
+			{
+				EnsureCanReplaceDocument(discardChanges);
+				var target = ResolvePath(path, ".efkefc", ".efkproj");
+				if (!File.Exists(target)) throw new McpException($"File not found: {target}");
+				// Probe before Core.LoadFrom so an unreadable file never clears live caches or dynamic equations.
+				if (Core.LoadFromFile(target) == null) throw new McpException($"Could not read effect file: {target}");
+				if (!Core.LoadFrom(target)) throw new McpException($"Failed to load effect file: {target}");
+				GUI.RecentFiles.AddRecentFile(target);
+				return new EffectSnapshot(FileName, Core.IsChanged,
+					Walk(Core.Root).Select(entry => Describe(entry.Node, entry.Path)).ToList());
+			}, cancellationToken);
+		}
+
+		[McpServerTool(Name = "import_package", Destructive = true, OpenWorld = false, UseStructuredContent = true)]
+		[Description("Import an .efkpkg into extractDirectory. Validates every contained path and refuses to overwrite existing files unless overwrite is true. Optionally opens one extracted effect (by index or relative path).")]
+		public Task<ImportResult> ImportPackage(string path, string extractDirectory, CancellationToken cancellationToken,
+			bool overwrite = false, string openEffect = null, bool discardChanges = false)
+		{
+			return editor.InvokeAsync(() =>
+			{
+				var packagePath = ResolvePath(path, ".efkpkg");
+				if (!File.Exists(packagePath)) throw new McpException($"File not found: {packagePath}");
+				if (string.IsNullOrWhiteSpace(extractDirectory) || !Path.IsPathFullyQualified(extractDirectory))
+					throw new McpException("Provide an absolute local extractDirectory.");
+				var destinationDir = Path.GetFullPath(extractDirectory);
+				if (OperatingSystem.IsWindows() && (destinationDir.StartsWith(@"\\") || destinationDir.AsSpan(2).Contains(':')))
+					throw new McpException("Use a local drive for extractDirectory.");
+				if (File.Exists(destinationDir)) throw new McpException("extractDirectory points to an existing file.");
+
+				var package = new IO.EfkPkg();
+				if (!package.Import(packagePath)) throw new McpException($"Invalid or unreadable .efkpkg: {packagePath}");
+
+				var effectPaths = package.EffectFiles.Select(f => (File: f, Path: SafeCombineUnder(destinationDir, f.RelativePath))).ToArray();
+				var resourcePaths = package.ResourceFiles.Select(f => (File: f, Path: SafeCombineUnder(destinationDir, f.RelativePath))).ToArray();
+				foreach (var item in effectPaths.Concat(resourcePaths)) CheckDestination(item.Path, overwrite);
+
+				string toOpen = null;
+				if (openEffect != null)
+				{
+					EnsureCanReplaceDocument(discardChanges);
+					if (int.TryParse(openEffect, out var index))
+					{
+						if (index < 0 || index >= effectPaths.Length)
+							throw new McpException($"openEffect index must be between 0 and {effectPaths.Length - 1}.");
+						toOpen = effectPaths[index].Path;
+					}
+					else
+					{
+						var match = effectPaths.FirstOrDefault(e =>
+							e.File.RelativePath.Replace('\\', '/').Equals(openEffect.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase) ||
+							Path.GetFileName(e.Path).Equals(openEffect, StringComparison.OrdinalIgnoreCase));
+						if (match.Path == null) throw new McpException($"Effect '{openEffect}' not found in package.");
+						toOpen = match.Path;
+					}
+				}
+
+				Directory.CreateDirectory(destinationDir);
+				if (!package.ExtractFiles(destinationDir))
+					throw new McpException("Failed to extract package files.");
+
+				string opened = null;
+				if (toOpen != null)
+				{
+					if (!Core.LoadFrom(toOpen)) throw new McpException($"Extracted package but failed to open {toOpen}.");
+					GUI.RecentFiles.AddRecentFile(toOpen);
+					opened = toOpen;
+				}
+
+				return new ImportResult(destinationDir,
+					effectPaths.Select(e => e.Path).ToArray(),
+					resourcePaths.Select(r => r.Path).ToArray(),
+					opened, Core.IsChanged);
+			}, cancellationToken);
+		}
 
 		static string ResolvePath(string path, params string[] extensions)
 		{

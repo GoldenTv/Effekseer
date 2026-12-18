@@ -183,6 +183,63 @@ namespace Effekseer.Mcp
 			}, cancellationToken);
 		}
 
+		[McpServerTool(Name = "duplicate_node", Destructive = false, OpenWorld = false, UseStructuredContent = true)]
+		[Description("Duplicate a node and its subtree as one undo step. Defaults to the same parent. Optional name renames the duplicated root node.")]
+		public Task<NodeDetails> DuplicateNode(string id, CancellationToken cancellationToken, string parentId = null, string name = null)
+		{
+			return editor.InvokeAsync(() =>
+			{
+				var (target, _) = Find(id);
+				if (target is not Node source) throw new McpException("The root cannot be duplicated.");
+				var parent = parentId == null ? source.Parent : Find(parentId).Node;
+				if (name != null) ValidateName(name);
+				var serialized = Core.Copy(source);
+				if (string.IsNullOrEmpty(serialized)) throw new McpException("Failed to serialize node.");
+
+				Node clone = null;
+				Edit(() =>
+				{
+					clone = parent.AddChild();
+					Core.Paste(clone, serialized);
+					if (name != null) clone.Name.Value = name;
+					if (Core.Root.GetDeepestLayerNumberInChildren() > Constant.NodeLayerLimit)
+						throw new McpException("Maximum node depth reached.");
+				});
+				return Details(clone, Find(Id(clone)).Path);
+			}, cancellationToken);
+		}
+
+		[McpServerTool(Name = "move_node", OpenWorld = false, UseStructuredContent = true)]
+		[Description("Move a node to another parent and/or zero-based child index as one undo step. Prevents moving the root, cycles, or exceeding maximum node depth.")]
+		public Task<NodeDetails> MoveNode(string id, CancellationToken cancellationToken, string parentId = null, int? index = null)
+		{
+			return editor.InvokeAsync(() =>
+			{
+				var (target, _) = Find(id);
+				if (target is not Node node) throw new McpException("The root cannot be moved.");
+				var oldParent = node.Parent;
+				var newParent = parentId == null ? oldParent : Find(parentId).Node;
+				if (parentId == null && !index.HasValue) throw new McpException("Specify parentId or index.");
+				if (newParent == node || node.HasNode(newParent, true))
+					throw new McpException("A node cannot be moved inside itself or its descendant.");
+				if (index.HasValue && index.Value < 0)
+					throw new McpException("Index must be nonnegative.");
+
+				var currentIndex = oldParent.Children.Internal.IndexOf(node);
+				var targetIndex = index ?? (newParent == oldParent ? currentIndex : newParent.Children.Count);
+
+				Edit(() =>
+				{
+					oldParent.RemoveChild(node);
+					var clamped = Math.Min(targetIndex, newParent.Children.Count);
+					newParent.AddChild(node, clamped);
+					if (Core.Root.GetDeepestLayerNumberInChildren() > Constant.NodeLayerLimit)
+						throw new McpException("Maximum node depth reached.");
+				});
+				return Details(node, Find(Id(node)).Path);
+			}, cancellationToken);
+		}
+
 		[McpServerTool(Name = "remove_node", Destructive = true, OpenWorld = false, UseStructuredContent = true)]
 		[Description("Remove a node and its whole subtree by ID. Undo restores the subtree. Returns the parent.")]
 		public Task<NodeDetails> RemoveNode(string id, CancellationToken cancellationToken)

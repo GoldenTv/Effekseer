@@ -30,6 +30,7 @@ namespace Effekseer
 
 			bool gui = true;
 			bool enableMcp = false;
+			int mcpPort = Mcp.EditorServer.DefaultPort;
 			string input = string.Empty;
 			string output = string.Empty;
 			string format = "efk";
@@ -45,6 +46,15 @@ namespace Effekseer
 				}
 				else if (args[i] == "--mcp")
 				{
+					enableMcp = true;
+				}
+				else if (args[i] == "--mcp-port")
+				{
+					i++;
+					if (i >= args.Length || !int.TryParse(args[i], out mcpPort) || mcpPort < 1024 || mcpPort > 65535)
+					{
+						throw new ArgumentException("--mcp-port requires an integer between 1024 and 65535.");
+					}
 					enableMcp = true;
 				}
 				else if (args[i] == "-in")
@@ -99,13 +109,13 @@ namespace Effekseer
 
 			if (System.Diagnostics.Debugger.IsAttached)
 			{
-				return Exec(gui, enableMcp, input, output, export, format, magnification, materialCache);
+				return Exec(gui, enableMcp, mcpPort, input, output, export, format, magnification, materialCache);
 			}
 			else
 			{
 				try
 				{
-					return Exec(gui, enableMcp, input, output, export, format, magnification, materialCache);
+					return Exec(gui, enableMcp, mcpPort, input, output, export, format, magnification, materialCache);
 				}
 				catch (Exception e)
 				{
@@ -116,7 +126,7 @@ namespace Effekseer
 			return 1;
 		}
 
-		static int Exec(bool gui, bool enableMcp, string input, string output, string export, string format, float magnification, bool materialCache)
+		static int Exec(bool gui, bool enableMcp, int mcpPort, string input, string output, string export, string format, float magnification, bool materialCache)
 		{
 			var app = new App();
 			if (!app.Initialize(gui))
@@ -189,7 +199,7 @@ namespace Effekseer
 
 			if (gui)
 			{
-				using var server = enableMcp ? new Mcp.EditorServer() : null;
+				using var server = enableMcp ? new Mcp.EditorServer(mcpPort) : null;
 				if (server != null)
 				{
 					try

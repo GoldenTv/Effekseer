@@ -20,7 +20,7 @@ namespace Effekseer.Mcp
 		record TextureSlot(string Name, Value.PathForImage Path, Value.Enum<Filter> Filter = null,
 			Value.Enum<Wrap> Wrap = null, Value.Boolean Enabled = null, Value.Boolean ParentEnabled = null);
 		public sealed record TextureInfo(string Slot, string Path, string Filter, string Wrap, bool Enabled);
-		public sealed record UniformInfo(string Key, string Name, float[] Values);
+		public sealed record UniformInfo(string Key, string Name, float[] Values, GradientSpec Gradient = null);
 		public sealed record MaterialInfo(string Type, string Path, string Blend, float Emissive, float Distortion,
 			bool ZWrite, bool ZTest, UniformInfo[] Uniforms);
 
@@ -116,8 +116,10 @@ namespace Effekseer.Mcp
 		static MaterialInfo ReadMaterial(RendererCommonValues common)
 		{
 			var uniforms = MaterialInputs(common)
-				.Select(input => new UniformInfo(InputKey(input), input.Name, Components(input.Value).Select(v => v.Value).ToArray()))
-				.Where(input => input.Values.Length > 0).ToArray();
+				.Select(input => input.Value is Value.Gradient grad
+					? new UniformInfo(InputKey(input), input.Name, [], ReadGradient(grad))
+					: new UniformInfo(InputKey(input), input.Name, Components(input.Value).Select(v => v.Value).ToArray()))
+				.Where(input => input.Values.Length > 0 || input.Gradient != null).ToArray();
 			return new MaterialInfo(common.Material.Value.ToString(), common.MaterialFile.Path.RelativePath,
 				common.AlphaBlend.Value.ToString(), common.EmissiveScaling.Value, common.DistortionIntensity.Value,
 				common.ZWrite.Value, common.ZTest.Value, uniforms);
@@ -160,14 +162,23 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "set_material_parameter", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Update one exposed numeric .efkmat uniform. Use its key and an array of 1–4 components matching the length shown by get_appearance.")]
-		public Task<MaterialInfo> SetMaterialParameter(string id, string key, float[] values, CancellationToken cancellationToken)
+		[Description("Update one exposed numeric or gradient .efkmat uniform. Pass values (1–4 floats matching get_appearance) for numeric uniforms, or gradient for gradient uniforms.")]
+		public Task<MaterialInfo> SetMaterialParameter(string id, string key, CancellationToken cancellationToken,
+			float[] values = null, GradientSpec gradient = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
 				var common = EffectNode(id).RendererCommonValues;
-				var input = MaterialInputs(common).SingleOrDefault(item => InputKey(item) == key && Components(item.Value).Length > 0)
+				var input = MaterialInputs(common).SingleOrDefault(item => InputKey(item) == key && (Components(item.Value).Length > 0 || item.Value is Value.Gradient))
 					?? throw new McpException("Unknown uniform. Inspect get_appearance for the active material.");
+				if (input.Value is Value.Gradient targetGradient)
+				{
+					if (values != null || gradient == null) throw new McpException("Provide gradient (not values) for a gradient uniform.");
+					var state = BuildGradientState(gradient);
+					Edit(() => targetGradient.SetValue(state));
+					return ReadMaterial(common);
+				}
+				if (gradient != null) throw new McpException("Provide values (not gradient) for a numeric uniform.");
 				var components = Components(input.Value);
 				if (values?.Length != components.Length || !values.All(float.IsFinite))
 					throw new McpException($"Provide {components.Length} finite components.");

@@ -15,13 +15,15 @@ namespace Effekseer.Mcp
 {
 	internal sealed class EditorServer : IDisposable
 	{
-		const int Port = 37260;
+		internal const int DefaultPort = 37260;
+		internal int Port { get; }
 		readonly WebApplication host;
 		readonly Channel<Action> pending = Channel.CreateBounded<Action>(64);
 		readonly CancellationTokenSource shutdown = new CancellationTokenSource();
 
-		internal EditorServer()
+		internal EditorServer(int port = DefaultPort)
 		{
+			Port = port;
 			var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
 			{
 				ContentRootPath = AppContext.BaseDirectory,
