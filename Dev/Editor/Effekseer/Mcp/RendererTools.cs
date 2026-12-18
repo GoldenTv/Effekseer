@@ -16,11 +16,15 @@ namespace Effekseer.Mcp
 {
 	internal sealed partial class EditorTools
 	{
+		public sealed record RingPvaInfo(Vec2Range Location, Vec2Range Velocity, Vec2Range Acceleration);
+		public sealed record RingEasingInfo(Vec2Range Start, Vec2Range End, string StartSpeed, string EndSpeed);
+
 		public sealed record RendererInfo(string Type, string RenderingOrder, string Billboard,
 			string SpriteColorMode, int[][] SpriteCornerColors, string SpritePositionMode, float[][] SpriteCornerPositions,
-			string RingShape, int? VertexCount, string OuterMode, float[] OuterFixed, string InnerMode, float[] InnerFixed,
-			string CenterRatioMode, float? CenterRatioFixed, float? StartingFade, float? EndingFade,
-			float? StartingAngleFixed, float? EndingAngleFixed,
+			string RingShape, int? VertexCount, string OuterMode, float[] OuterFixed, RingPvaInfo OuterPva, RingEasingInfo OuterEasing,
+			string InnerMode, float[] InnerFixed, RingPvaInfo InnerPva, RingEasingInfo InnerEasing,
+			string CenterRatioMode, float? CenterRatioFixed, FloatRange CenterRatioRandom, EasingInfo CenterRatioEasing,
+			float? StartingFade, float? EndingFade, float? StartingAngleFixed, float? EndingAngleFixed,
 			bool? ViewpointDependent, string RibbonColorMode, int[][] RibbonColors, string RibbonPositionMode, float[] RibbonPositions,
 			int? SplineDivision, string TrailSmoothing, string TrailTimeSource, string UvTileType, float? TileLength,
 			int? TileEdgeHead, int? TileEdgeTail, float[] TileLoopingArea,
@@ -50,6 +54,20 @@ namespace Effekseer.Mcp
 			target.SetValue(rgba[0], rgba[1], rgba[2], rgba[3]);
 		}
 
+		static RingPvaInfo ReadRingPva(RendererValues.RingParamater.PVALocation pva) =>
+			new RingPvaInfo(ReadVec2Range(pva.Location), ReadVec2Range(pva.Velocity), ReadVec2Range(pva.Acceleration));
+
+		static RingEasingInfo ReadRingEasing(Vector2DEasingParamater e) =>
+			new RingEasingInfo(ReadVec2Range(e.Start), ReadVec2Range(e.End), e.StartSpeed.Value.ToString(), e.EndSpeed.Value.ToString());
+
+		static void ApplyVector2DEasing(Vector2DEasingParamater target, Vec2Range start, Vec2Range end, string startSpeed, string endSpeed, string prefix)
+		{
+			if (start != null) ApplyVec2Range(target.Start, start, prefix + "Start");
+			if (end != null) ApplyVec2Range(target.End, end, prefix + "End");
+			if (startSpeed != null) target.StartSpeed.Value = Option<EasingStart>(startSpeed);
+			if (endSpeed != null) target.EndSpeed.Value = Option<EasingEnd>(endSpeed);
+		}
+
 		static RendererInfo ReadRenderer(Node node)
 		{
 			var d = node.DrawingValues;
@@ -66,11 +84,17 @@ namespace Effekseer.Mcp
 				t == Renderer.Ring ? d.Ring.RingShape.Type.Value.ToString() : null,
 				t == Renderer.Ring ? d.Ring.VertexCount.Value : null,
 				t == Renderer.Ring ? d.Ring.Outer.Value.ToString() : null,
-				t == Renderer.Ring ? ReadVec2(d.Ring.Outer_Fixed.Location) : null,
+				t == Renderer.Ring && d.Ring.Outer.Value == RendererValues.RingParamater.LocationType.Fixed ? ReadVec2(d.Ring.Outer_Fixed.Location) : null,
+				t == Renderer.Ring && d.Ring.Outer.Value == RendererValues.RingParamater.LocationType.PVA ? ReadRingPva(d.Ring.Outer_PVA) : null,
+				t == Renderer.Ring && d.Ring.Outer.Value == RendererValues.RingParamater.LocationType.Easing ? ReadRingEasing(d.Ring.Outer_Easing) : null,
 				t == Renderer.Ring ? d.Ring.Inner.Value.ToString() : null,
-				t == Renderer.Ring ? ReadVec2(d.Ring.Inner_Fixed.Location) : null,
+				t == Renderer.Ring && d.Ring.Inner.Value == RendererValues.RingParamater.LocationType.Fixed ? ReadVec2(d.Ring.Inner_Fixed.Location) : null,
+				t == Renderer.Ring && d.Ring.Inner.Value == RendererValues.RingParamater.LocationType.PVA ? ReadRingPva(d.Ring.Inner_PVA) : null,
+				t == Renderer.Ring && d.Ring.Inner.Value == RendererValues.RingParamater.LocationType.Easing ? ReadRingEasing(d.Ring.Inner_Easing) : null,
 				t == Renderer.Ring ? d.Ring.CenterRatio.Value.ToString() : null,
-				t == Renderer.Ring ? d.Ring.CenterRatio_Fixed.Value : null,
+				t == Renderer.Ring && d.Ring.CenterRatio.Value == RendererValues.RingParamater.CenterRatioType.Fixed ? d.Ring.CenterRatio_Fixed.Value : null,
+				t == Renderer.Ring && d.Ring.CenterRatio.Value == RendererValues.RingParamater.CenterRatioType.Random ? ReadFloatRange(d.Ring.CenterRatio_Random) : null,
+				t == Renderer.Ring && d.Ring.CenterRatio.Value == RendererValues.RingParamater.CenterRatioType.Easing ? ReadEasing(d.Ring.CenterRatio_Easing) : null,
 				t == Renderer.Ring ? d.Ring.RingShape.Crescent.StartingFade.Value : null,
 				t == Renderer.Ring ? d.Ring.RingShape.Crescent.EndingFade.Value : null,
 				t == Renderer.Ring ? d.Ring.RingShape.Crescent.StartingAngle_Fixed.Value : null,
@@ -96,22 +120,80 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "set_renderer", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Configure renderer-specific settings for Sprite, Ring, Ribbon, Track or Model. Pass renderer to switch type first if needed.")]
-		public Task<RendererInfo> SetRenderer(string id, CancellationToken cancellationToken,
-			string renderer = null, string renderingOrder = null, string billboard = null,
-			string spriteColorMode = null, int[] colorLL = null, int[] colorLR = null, int[] colorUL = null, int[] colorUR = null,
-			string spritePositionMode = null, float[] posLL = null, float[] posLR = null, float[] posUL = null, float[] posUR = null,
-			string ringShape = null, int? vertexCount = null,
-			string outerMode = null, float[] outerFixed = null, Vec2Range outerInitial = null, Vec2Range outerVelocity = null, Vec2Range outerAcceleration = null,
-			string innerMode = null, float[] innerFixed = null, Vec2Range innerInitial = null, Vec2Range innerVelocity = null, Vec2Range innerAcceleration = null,
-			string centerRatioMode = null, float? centerRatioFixed = null, FloatRange centerRatioRandom = null,
-			float? startingFade = null, float? endingFade = null, float? startingAngle = null, float? endingAngle = null,
-			bool? viewpointDependent = null, string ribbonColorMode = null, int[] colorLeft = null, int[] colorRight = null,
-			string ribbonPositionMode = null, float? posLeft = null, float? posRight = null,
-			int? splineDivision = null, string trailSmoothing = null, string trailTimeSource = null,
-			string uvTileType = null, float? tileLength = null, int? tileEdgeHead = null, int? tileEdgeTail = null, float[] tileLoopingArea = null,
-			float? trackSizeFor = null, float? trackSizeMiddle = null, float? trackSizeBack = null,
-			string modelReference = null, string modelPath = null, int? externalModelIndex = null, string culling = null)
+		[Description("Configure renderer-specific settings (Sprite, Ring, Ribbon, Track, Model). Note: alpha blend/emissive/zWrite/zTest are in set_material. " +
+			"Vec2Range is {min:[x,y], max?:[x,y]}; FloatRange is {min, max?}. Ring outer/inner support Fixed (outerFixed), PVA (outerInitial/Velocity/Acceleration), and Easing (outerStart/End/StartSpeed/EndSpeed).")]
+		public Task<RendererInfo> SetRenderer(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("Optional renderer type to switch to: None, Sprite, Ribbon, Track, Ring or Model.")] string renderer = null,
+			[Description("Sprite/Ring draw order: FirstCreatedInstanceIsFirst or FirstCreatedInstanceIsLast.")] string renderingOrder = null,
+			[Description("Sprite/Ring/Model billboard: Billboard, RotatedBillboard, DirectionalBillboard, YAxisFixed or Fixed.")] string billboard = null,
+			[Description("Sprite vertex color mode: Default or Fixed.")] string spriteColorMode = null,
+			[Description("Sprite lower-left RGBA [r,g,b,a] 0-255.")] int[] colorLL = null,
+			[Description("Sprite lower-right RGBA [r,g,b,a] 0-255.")] int[] colorLR = null,
+			[Description("Sprite upper-left RGBA [r,g,b,a] 0-255.")] int[] colorUL = null,
+			[Description("Sprite upper-right RGBA [r,g,b,a] 0-255.")] int[] colorUR = null,
+			[Description("Sprite vertex position mode: Default or Fixed.")] string spritePositionMode = null,
+			[Description("Sprite lower-left [x,y].")] float[] posLL = null,
+			[Description("Sprite lower-right [x,y].")] float[] posLR = null,
+			[Description("Sprite upper-left [x,y].")] float[] posUL = null,
+			[Description("Sprite upper-right [x,y].")] float[] posUR = null,
+			[Description("Ring shape: Donut or Crescent.")] string ringShape = null,
+			[Description("Ring vertex count in [3, 256].")] int? vertexCount = null,
+			[Description("Ring outer location mode: Fixed, PVA or Easing.")] string outerMode = null,
+			[Description("Ring outer [radius, height] (outerMode=Fixed).")] float[] outerFixed = null,
+			[Description("Ring outer initial Vec2Range {min:[r,h], max?:[r,h]} (outerMode=PVA).")] Vec2Range outerInitial = null,
+			[Description("Ring outer velocity Vec2Range {min:[r,h], max?:[r,h]} (outerMode=PVA).")] Vec2Range outerVelocity = null,
+			[Description("Ring outer acceleration Vec2Range {min:[r,h], max?:[r,h]} (outerMode=PVA).")] Vec2Range outerAcceleration = null,
+			[Description("Ring outer start Vec2Range {min:[r,h], max?:[r,h]} (outerMode=Easing).")] Vec2Range outerStart = null,
+			[Description("Ring outer end Vec2Range {min:[r,h], max?:[r,h]} (outerMode=Easing).")] Vec2Range outerEnd = null,
+			[Description("Ring outer easing start speed: StartSlowly3..Start..StartRapidly3 (outerMode=Easing).")] string outerStartSpeed = null,
+			[Description("Ring outer easing end speed: EndSlowly3..End..EndRapidly3 (outerMode=Easing).")] string outerEndSpeed = null,
+			[Description("Ring inner location mode: Fixed, PVA or Easing.")] string innerMode = null,
+			[Description("Ring inner [radius, height] (innerMode=Fixed).")] float[] innerFixed = null,
+			[Description("Ring inner initial Vec2Range {min:[r,h], max?:[r,h]} (innerMode=PVA).")] Vec2Range innerInitial = null,
+			[Description("Ring inner velocity Vec2Range {min:[r,h], max?:[r,h]} (innerMode=PVA).")] Vec2Range innerVelocity = null,
+			[Description("Ring inner acceleration Vec2Range {min:[r,h], max?:[r,h]} (innerMode=PVA).")] Vec2Range innerAcceleration = null,
+			[Description("Ring inner start Vec2Range {min:[r,h], max?:[r,h]} (innerMode=Easing).")] Vec2Range innerStart = null,
+			[Description("Ring inner end Vec2Range {min:[r,h], max?:[r,h]} (innerMode=Easing).")] Vec2Range innerEnd = null,
+			[Description("Ring inner easing start speed: StartSlowly3..Start..StartRapidly3 (innerMode=Easing).")] string innerStartSpeed = null,
+			[Description("Ring inner easing end speed: EndSlowly3..End..EndRapidly3 (innerMode=Easing).")] string innerEndSpeed = null,
+			[Description("Ring center ratio mode: Fixed, Random or Easing.")] string centerRatioMode = null,
+			[Description("Ring fixed center ratio in [0, 1] (centerRatioMode=Fixed).")] float? centerRatioFixed = null,
+			[Description("Ring random center ratio FloatRange {min, max?} in [0, 1] (centerRatioMode=Random).")] FloatRange centerRatioRandom = null,
+			[Description("Ring center ratio start FloatRange in [0, 1] (centerRatioMode=Easing).")] FloatRange centerRatioStart = null,
+			[Description("Ring center ratio middle FloatRange in [0, 1] (centerRatioMode=Easing).")] FloatRange centerRatioMiddle = null,
+			[Description("Ring center ratio end FloatRange in [0, 1] (centerRatioMode=Easing).")] FloatRange centerRatioEnd = null,
+			[Description("Enable middle point for centerRatio Easing.")] bool? centerRatioMiddleEnabled = null,
+			[Description("EasingType for centerRatio Easing (LeftRightSpeed, Linear, EaseOutCubic, etc.).")] string centerRatioEasingType = null,
+			[Description("Start speed for centerRatio LeftRightSpeed Easing.")] string centerRatioStartSpeed = null,
+			[Description("End speed for centerRatio LeftRightSpeed Easing.")] string centerRatioEndSpeed = null,
+			[Description("Crescent starting fade angle in [0, 360].")] float? startingFade = null,
+			[Description("Crescent ending fade angle in [0, 360].")] float? endingFade = null,
+			[Description("Crescent fixed starting angle in degrees.")] float? startingAngle = null,
+			[Description("Crescent fixed ending angle in degrees.")] float? endingAngle = null,
+			[Description("Ribbon viewpoint-dependent facing.")] bool? viewpointDependent = null,
+			[Description("Ribbon vertex color mode: Default or Fixed.")] string ribbonColorMode = null,
+			[Description("Ribbon left RGBA [r,g,b,a] 0-255.")] int[] colorLeft = null,
+			[Description("Ribbon right RGBA [r,g,b,a] 0-255.")] int[] colorRight = null,
+			[Description("Ribbon width mode: Default or Fixed.")] string ribbonPositionMode = null,
+			[Description("Ribbon left edge offset.")] float? posLeft = null,
+			[Description("Ribbon right edge offset.")] float? posRight = null,
+			[Description("Ribbon/Track spline subdivision >= 1.")] int? splineDivision = null,
+			[Description("Track smoothing: Disabled or Enabled.")] string trailSmoothing = null,
+			[Description("Ribbon/Track time source: FirstParticle or ParticleGroup.")] string trailTimeSource = null,
+			[Description("Ribbon/Track UV tile mode: Strech, Tile or TilePerParticle.")] string uvTileType = null,
+			[Description("Ribbon/Track UV tile length >= 0.1.")] float? tileLength = null,
+			[Description("Ribbon/Track UV head edge pixels >= 0.")] int? tileEdgeHead = null,
+			[Description("Ribbon/Track UV tail edge pixels >= 0.")] int? tileEdgeTail = null,
+			[Description("Ribbon/Track UV looping area [start, end].")] float[] tileLoopingArea = null,
+			[Description("Track front width >= 0.")] float? trackSizeFor = null,
+			[Description("Track middle width >= 0.")] float? trackSizeMiddle = null,
+			[Description("Track back width >= 0.")] float? trackSizeBack = null,
+			[Description("Model source: File, ProceduralModel or ExternalModel.")] string modelReference = null,
+			[Description("Model file path (.efkmodel/.fbx/.mqo/.gltf/.glb/.obj/.geo/.bgeo), or empty string to clear.")] string modelPath = null,
+			[Description("External model slot index.")] int? externalModelIndex = null,
+			[Description("Model culling: Front, Back or Double.")] string culling = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
@@ -171,19 +253,76 @@ namespace Effekseer.Mcp
 							if (renderingOrder != null) rg.RenderingOrder.Value = Option<RenderingOrder>(renderingOrder);
 							if (billboard != null) rg.Billboard.Value = Option<RendererValues.BillboardType>(billboard);
 							if (vertexCount.HasValue) rg.VertexCount.Value = vertexCount.Value;
-							if (outerMode != null) rg.Outer.Value = Option<RendererValues.RingParamater.LocationType>(outerMode);
-							if (outerFixed != null) ApplyVec2(rg.Outer_Fixed.Location, outerFixed, "outerFixed");
-							if (outerInitial != null) ApplyVec2Range(rg.Outer_PVA.Location, outerInitial, "outerInitial");
-							if (outerVelocity != null) ApplyVec2Range(rg.Outer_PVA.Velocity, outerVelocity, "outerVelocity");
-							if (outerAcceleration != null) ApplyVec2Range(rg.Outer_PVA.Acceleration, outerAcceleration, "outerAcceleration");
-							if (innerMode != null) rg.Inner.Value = Option<RendererValues.RingParamater.LocationType>(innerMode);
-							if (innerFixed != null) ApplyVec2(rg.Inner_Fixed.Location, innerFixed, "innerFixed");
-							if (innerInitial != null) ApplyVec2Range(rg.Inner_PVA.Location, innerInitial, "innerInitial");
-							if (innerVelocity != null) ApplyVec2Range(rg.Inner_PVA.Velocity, innerVelocity, "innerVelocity");
-							if (innerAcceleration != null) ApplyVec2Range(rg.Inner_PVA.Acceleration, innerAcceleration, "innerAcceleration");
-							if (centerRatioMode != null) rg.CenterRatio.Value = Option<RendererValues.RingParamater.CenterRatioType>(centerRatioMode);
-							if (centerRatioFixed.HasValue) rg.CenterRatio_Fixed.Value = centerRatioFixed.Value;
-							if (centerRatioRandom != null) ApplyFloatRange(rg.CenterRatio_Random, centerRatioRandom, "centerRatioRandom", 0f, 1f);
+
+							var outMode = outerMode == null ? rg.Outer.Value : Option<RendererValues.RingParamater.LocationType>(outerMode);
+							if (outMode != RendererValues.RingParamater.LocationType.Fixed && outerFixed != null)
+								throw new McpException("outerFixed requires outerMode=Fixed.");
+							if (outMode != RendererValues.RingParamater.LocationType.PVA && (outerInitial != null || outerVelocity != null || outerAcceleration != null))
+								throw new McpException("outerInitial, outerVelocity and outerAcceleration require outerMode=PVA.");
+							if (outMode != RendererValues.RingParamater.LocationType.Easing && (outerStart != null || outerEnd != null || outerStartSpeed != null || outerEndSpeed != null))
+								throw new McpException("outerStart, outerEnd, outerStartSpeed and outerEndSpeed require outerMode=Easing.");
+							rg.Outer.Value = outMode;
+							if (outMode == RendererValues.RingParamater.LocationType.Fixed)
+							{
+								if (outerFixed != null) ApplyVec2(rg.Outer_Fixed.Location, outerFixed, "outerFixed");
+							}
+							else if (outMode == RendererValues.RingParamater.LocationType.PVA)
+							{
+								if (outerInitial != null) ApplyVec2Range(rg.Outer_PVA.Location, outerInitial, "outerInitial");
+								if (outerVelocity != null) ApplyVec2Range(rg.Outer_PVA.Velocity, outerVelocity, "outerVelocity");
+								if (outerAcceleration != null) ApplyVec2Range(rg.Outer_PVA.Acceleration, outerAcceleration, "outerAcceleration");
+							}
+							else if (outMode == RendererValues.RingParamater.LocationType.Easing)
+							{
+								ApplyVector2DEasing(rg.Outer_Easing, outerStart, outerEnd, outerStartSpeed, outerEndSpeed, "outer");
+							}
+
+							var inMode = innerMode == null ? rg.Inner.Value : Option<RendererValues.RingParamater.LocationType>(innerMode);
+							if (inMode != RendererValues.RingParamater.LocationType.Fixed && innerFixed != null)
+								throw new McpException("innerFixed requires innerMode=Fixed.");
+							if (inMode != RendererValues.RingParamater.LocationType.PVA && (innerInitial != null || innerVelocity != null || innerAcceleration != null))
+								throw new McpException("innerInitial, innerVelocity and innerAcceleration require innerMode=PVA.");
+							if (inMode != RendererValues.RingParamater.LocationType.Easing && (innerStart != null || innerEnd != null || innerStartSpeed != null || innerEndSpeed != null))
+								throw new McpException("innerStart, innerEnd, innerStartSpeed and innerEndSpeed require innerMode=Easing.");
+							rg.Inner.Value = inMode;
+							if (inMode == RendererValues.RingParamater.LocationType.Fixed)
+							{
+								if (innerFixed != null) ApplyVec2(rg.Inner_Fixed.Location, innerFixed, "innerFixed");
+							}
+							else if (inMode == RendererValues.RingParamater.LocationType.PVA)
+							{
+								if (innerInitial != null) ApplyVec2Range(rg.Inner_PVA.Location, innerInitial, "innerInitial");
+								if (innerVelocity != null) ApplyVec2Range(rg.Inner_PVA.Velocity, innerVelocity, "innerVelocity");
+								if (innerAcceleration != null) ApplyVec2Range(rg.Inner_PVA.Acceleration, innerAcceleration, "innerAcceleration");
+							}
+							else if (inMode == RendererValues.RingParamater.LocationType.Easing)
+							{
+								ApplyVector2DEasing(rg.Inner_Easing, innerStart, innerEnd, innerStartSpeed, innerEndSpeed, "inner");
+							}
+
+							var crMode = centerRatioMode == null ? rg.CenterRatio.Value : Option<RendererValues.RingParamater.CenterRatioType>(centerRatioMode);
+							if (crMode != RendererValues.RingParamater.CenterRatioType.Fixed && centerRatioFixed.HasValue)
+								throw new McpException("centerRatioFixed requires centerRatioMode=Fixed.");
+							if (crMode != RendererValues.RingParamater.CenterRatioType.Random && centerRatioRandom != null)
+								throw new McpException("centerRatioRandom requires centerRatioMode=Random.");
+							if (crMode != RendererValues.RingParamater.CenterRatioType.Easing && (centerRatioStart != null || centerRatioMiddle != null || centerRatioEnd != null ||
+								centerRatioMiddleEnabled.HasValue || centerRatioEasingType != null || centerRatioStartSpeed != null || centerRatioEndSpeed != null))
+								throw new McpException("centerRatioStart/Middle/End/Easing fields require centerRatioMode=Easing.");
+							rg.CenterRatio.Value = crMode;
+							if (crMode == RendererValues.RingParamater.CenterRatioType.Fixed)
+							{
+								if (centerRatioFixed.HasValue) rg.CenterRatio_Fixed.Value = centerRatioFixed.Value;
+							}
+							else if (crMode == RendererValues.RingParamater.CenterRatioType.Random)
+							{
+								if (centerRatioRandom != null) ApplyFloatRange(rg.CenterRatio_Random, centerRatioRandom, "centerRatioRandom", 0f, 1f);
+							}
+							else if (crMode == RendererValues.RingParamater.CenterRatioType.Easing)
+							{
+								ApplyFloatEasing(rg.CenterRatio_Easing, centerRatioStart, centerRatioMiddle, centerRatioEnd,
+									centerRatioMiddleEnabled, centerRatioEasingType, centerRatioStartSpeed, centerRatioEndSpeed, 0f, 1f);
+							}
+
 							if (startingFade.HasValue) rg.RingShape.Crescent.StartingFade.Value = startingFade.Value;
 							if (endingFade.HasValue) rg.RingShape.Crescent.EndingFade.Value = endingFade.Value;
 							if (startingAngle.HasValue)
@@ -294,13 +433,27 @@ namespace Effekseer.Mcp
 		static UvInfo[] ReadUvs(Node node) => UvTargets(node).Select(t => ReadUv(node, t)).ToArray();
 
 		[McpServerTool(Name = "set_uv", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Configure UV settings for slot color, alpha, uvDistortion, blend, blendAlpha or blendUvDistortion. Modes: Default, Fixed, Animation, Scroll, FCurve (use set_curve for FCurve keys).")]
-		public Task<UvInfo> SetUv(string id, CancellationToken cancellationToken, string slot = "color", string mode = null,
-			float[] start = null, float[] size = null,
-			int? frameLength = null, bool? frameLengthInfinite = null, int? frameCountX = null, int? frameCountY = null,
-			string loopType = null, IntRange startSheet = null, string interpolation = null,
-			Vec2Range scrollStart = null, Vec2Range scrollSize = null, Vec2Range scrollSpeed = null,
-			int? flipHorizontalProbability = null, string textureReferenceTarget = null)
+		[Description("Configure UV settings for a texture slot. Modes: Default, Fixed, Animation, Scroll, FCurve (use set_curve for FCurve keys). " +
+			"Vec2Range is {min:[u,v], max?:[u,v]}; IntRange is {min, max?}.")]
+		public Task<UvInfo> SetUv(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("UV slot: color, alpha, uvDistortion, blend, blendAlpha or blendUvDistortion.")] string slot = "color",
+			[Description("UV mode: Default, Fixed, Animation, Scroll or FCurve.")] string mode = null,
+			[Description("UV start [u,v] in pixels (Fixed or Animation).")] float[] start = null,
+			[Description("UV size [w,h] in pixels (Fixed or Animation).")] float[] size = null,
+			[Description("Frames per sheet >= 1 (Animation only). Cannot combine with frameLengthInfinite=true.")] int? frameLength = null,
+			[Description("Infinite frame length (Animation only). Cannot combine with frameLength.")] bool? frameLengthInfinite = null,
+			[Description("Horizontal sheet count >= 1 (Animation only).")] int? frameCountX = null,
+			[Description("Vertical sheet count >= 1 (Animation only).")] int? frameCountY = null,
+			[Description("Animation loop type (Animation only): Once, Loop or ReverceLoop.")] string loopType = null,
+			[Description("Start sheet IntRange {min, max?} >= 0 (Animation only).")] IntRange startSheet = null,
+			[Description("Flipbook interpolation (color slot, Animation only): None or Lerp.")] string interpolation = null,
+			[Description("Scroll start Vec2Range {min:[u,v], max?:[u,v]} (Scroll only).")] Vec2Range scrollStart = null,
+			[Description("Scroll size Vec2Range {min:[w,h], max?:[w,h]} (Scroll only).")] Vec2Range scrollSize = null,
+			[Description("Scroll speed Vec2Range {min:[du,dv], max?:[du,dv]} (Scroll only).")] Vec2Range scrollSpeed = null,
+			[Description("Horizontal flip chance 0-100 (color slot only).")] int? flipHorizontalProbability = null,
+			[Description("Reference texture size target (color slot only): None, Texture1, Texture2, Texture3 or Texture4.")] string textureReferenceTarget = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
@@ -308,6 +461,15 @@ namespace Effekseer.Mcp
 				var target = UvTargets(node).SingleOrDefault(u => u.Slot == slot)
 					?? throw new McpException("Unknown UV slot. Use color, alpha, uvDistortion, blend, blendAlpha or blendUvDistortion.");
 				var t = mode == null ? target.Mode.Value : Option<UVType>(mode);
+				if (frameLengthInfinite == true && frameLength.HasValue)
+					throw new McpException("Cannot set both frameLengthInfinite=true and frameLength.");
+				if (t is not (UVType.Fixed or UVType.Animation) && (start != null || size != null))
+					throw new McpException("start and size require mode=Fixed or mode=Animation.");
+				if (t != UVType.Animation && (frameLength.HasValue || frameLengthInfinite.HasValue || frameCountX.HasValue || frameCountY.HasValue ||
+					loopType != null || startSheet != null || interpolation != null))
+					throw new McpException("Animation parameters require mode=Animation.");
+				if (t != UVType.Scroll && (scrollStart != null || scrollSize != null || scrollSpeed != null))
+					throw new McpException("scrollStart, scrollSize and scrollSpeed require mode=Scroll.");
 				if (frameLength.HasValue && frameLength < 1) throw new McpException("frameLength must be >= 1.");
 				if (frameCountX.HasValue && frameCountX < 1) throw new McpException("frameCountX must be >= 1.");
 				if (frameCountY.HasValue && frameCountY < 1) throw new McpException("frameCountY must be >= 1.");
@@ -383,20 +545,50 @@ namespace Effekseer.Mcp
 
 		[McpServerTool(Name = "set_advanced_renderer", OpenWorld = false, UseStructuredContent = true)]
 		[Description("Configure fade-in/out, color inheritance, UV distortion intensity, blend layer type, alpha cutoff/edge, falloff and soft particles in one undo step.")]
-		public Task<AdvancedRendererInfo> SetAdvancedRenderer(string id, CancellationToken cancellationToken,
-			string fadeInType = null, float? fadeInFrame = null, string fadeInStartSpeed = null, string fadeInEndSpeed = null,
-			string fadeOutType = null, float? fadeOutFrame = null, string fadeOutStartSpeed = null, string fadeOutEndSpeed = null,
-			string colorInheritType = null, float? uvDistortionIntensity = null, string blendType = null, float? blendUvDistortionIntensity = null,
-			bool? alphaCutoffEnabled = null, string alphaCutoffType = null, float? alphaCutoffThreshold = null,
-			float? edgeThreshold = null, int[] edgeColor = null, float? edgeColorScaling = null,
-			bool? falloffEnabled = null, string falloffBlendType = null, int[] falloffBeginColor = null, int[] falloffEndColor = null, float? falloffPow = null,
-			bool? softParticleEnabled = null, float? softParticleDistance = null, float? softParticleDistanceNear = null, float? softParticleDistanceNearOffset = null)
+		public Task<AdvancedRendererInfo> SetAdvancedRenderer(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("Fade-in mode: None or Use.")] string fadeInType = null,
+			[Description("Fade-in duration in frames >= 0 (auto-sets fadeInType=Use unless fadeInType=None).")] float? fadeInFrame = null,
+			[Description("Fade-in start speed: StartSlowly3..Start..StartRapidly3.")] string fadeInStartSpeed = null,
+			[Description("Fade-in end speed: EndSlowly3..End..EndRapidly3.")] string fadeInEndSpeed = null,
+			[Description("Fade-out mode: None, WithinLifetime or AfterRemoved.")] string fadeOutType = null,
+			[Description("Fade-out duration in frames >= 0 (auto-sets WithinLifetime if currently None).")] float? fadeOutFrame = null,
+			[Description("Fade-out start speed: StartSlowly3..Start..StartRapidly3.")] string fadeOutStartSpeed = null,
+			[Description("Fade-out end speed: EndSlowly3..End..EndRapidly3.")] string fadeOutEndSpeed = null,
+			[Description("Parent color inheritance: NotBind, NotBind_Root, WhenCreating or Already.")] string colorInheritType = null,
+			[Description("UV distortion intensity in [-100, 100].")] float? uvDistortionIntensity = null,
+			[Description("Blend texture mode: Blend, Add, Sub or Mul.")] string blendType = null,
+			[Description("Blend UV distortion intensity in [-100, 100].")] float? blendUvDistortionIntensity = null,
+			[Description("Enable/disable alpha cutoff.")] bool? alphaCutoffEnabled = null,
+			[Description("Alpha cutoff mode: Fixed, FourPointInterpolation, Easing or FCurve.")] string alphaCutoffType = null,
+			[Description("Fixed alpha cutoff threshold in [0, 1].")] float? alphaCutoffThreshold = null,
+			[Description("Alpha cutoff edge threshold in [0, 1].")] float? edgeThreshold = null,
+			[Description("Alpha cutoff edge RGBA [r,g,b,a] 0-255.")] int[] edgeColor = null,
+			[Description("Alpha cutoff edge color scaling >= 0.")] float? edgeColorScaling = null,
+			[Description("Enable/disable Fresnel falloff.")] bool? falloffEnabled = null,
+			[Description("Falloff blend type: Add, Sub or Mul.")] string falloffBlendType = null,
+			[Description("Falloff begin RGBA [r,g,b,a] 0-255.")] int[] falloffBeginColor = null,
+			[Description("Falloff end RGBA [r,g,b,a] 0-255.")] int[] falloffEndColor = null,
+			[Description("Falloff power exponent in [1, 100].")] float? falloffPow = null,
+			[Description("Enable/disable soft particles.")] bool? softParticleEnabled = null,
+			[Description("Soft particle far distance >= 0.")] float? softParticleDistance = null,
+			[Description("Soft particle near distance >= 0.")] float? softParticleDistanceNear = null,
+			[Description("Soft particle near offset >= 0.")] float? softParticleDistanceNearOffset = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
 				var node = EffectNode(id);
 				var rc = node.RendererCommonValues;
 				var adv = node.AdvancedRendererCommonValuesValues;
+				var parsedFadeIn = fadeInType == null ? (RendererCommonValues.FadeInMethod?)null : Option<RendererCommonValues.FadeInMethod>(fadeInType);
+				var parsedFadeOut = fadeOutType == null ? (RendererCommonValues.FadeOutMethod?)null : Option<RendererCommonValues.FadeOutMethod>(fadeOutType);
+				if (parsedFadeIn == RendererCommonValues.FadeInMethod.None && fadeInFrame.HasValue)
+					throw new McpException("Cannot set fadeInFrame when fadeInType=None.");
+				if (parsedFadeOut == RendererCommonValues.FadeOutMethod.None && fadeOutFrame.HasValue)
+					throw new McpException("Cannot set fadeOutFrame when fadeOutType=None.");
+				if (alphaCutoffEnabled == false && (alphaCutoffType != null || alphaCutoffThreshold.HasValue))
+					throw new McpException("Cannot set alphaCutoffType or alphaCutoffThreshold when alphaCutoffEnabled=false.");
 				if (fadeInFrame.HasValue && (!float.IsFinite(fadeInFrame.Value) || fadeInFrame < 0)) throw new McpException("fadeInFrame must be >= 0.");
 				if (fadeOutFrame.HasValue && (!float.IsFinite(fadeOutFrame.Value) || fadeOutFrame < 0)) throw new McpException("fadeOutFrame must be >= 0.");
 				if (uvDistortionIntensity.HasValue && (!float.IsFinite(uvDistortionIntensity.Value) || uvDistortionIntensity < -100 || uvDistortionIntensity > 100))
@@ -420,11 +612,11 @@ namespace Effekseer.Mcp
 
 				Edit(() =>
 				{
-					if (fadeInType != null) rc.FadeInType.Value = Option<RendererCommonValues.FadeInMethod>(fadeInType);
+					if (parsedFadeIn.HasValue) rc.FadeInType.Value = parsedFadeIn.Value;
 					if (fadeInFrame.HasValue) { rc.FadeInType.Value = RendererCommonValues.FadeInMethod.Use; rc.FadeIn.Frame.Value = fadeInFrame.Value; }
 					if (fadeInStartSpeed != null) rc.FadeIn.StartSpeed.Value = Option<EasingStart>(fadeInStartSpeed);
 					if (fadeInEndSpeed != null) rc.FadeIn.EndSpeed.Value = Option<EasingEnd>(fadeInEndSpeed);
-					if (fadeOutType != null) rc.FadeOutType.Value = Option<RendererCommonValues.FadeOutMethod>(fadeOutType);
+					if (parsedFadeOut.HasValue) rc.FadeOutType.Value = parsedFadeOut.Value;
 					if (fadeOutFrame.HasValue)
 					{
 						if (rc.FadeOutType.Value == RendererCommonValues.FadeOutMethod.None)

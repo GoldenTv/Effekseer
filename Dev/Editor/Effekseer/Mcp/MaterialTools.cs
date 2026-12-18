@@ -69,9 +69,14 @@ namespace Effekseer.Mcp
 			slot.Filter?.Value.ToString(), slot.Wrap?.Value.ToString(), (slot.Enabled?.Value ?? true) && (slot.ParentEnabled?.Value ?? true));
 
 		[McpServerTool(Name = "set_texture", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Set an existing PNG, DDS or TGA by absolute or effect-relative path. Empty path clears it. Omit path to change only filter (Linear/Nearest) or wrap (Repeat/Clamp/Mirror). Use get_appearance for available slots and custom shader textures.")]
-		public Task<TextureInfo> SetTexture(string id, CancellationToken cancellationToken, string slot = "color",
-			string path = null, string filter = null, string wrap = null)
+		[Description("Set an existing PNG, DDS or TGA by absolute or effect-relative path. Empty path clears it. Omit path to change only filter or wrap. Use get_appearance for available slots and custom shader textures.")]
+		public Task<TextureInfo> SetTexture(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("Texture slot: color, normal (Lighting only), alpha, uvDistortion, blend, blendAlpha, blendUvDistortion, or material.<key>.")] string slot = "color",
+			[Description("Absolute or effect-relative .png/.dds/.tga path, or empty string to clear.")] string path = null,
+			[Description("Sampling filter: Linear or Nearest.")] string filter = null,
+			[Description("Texture wrap: Repeat, Clamp or Mirror.")] string wrap = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
@@ -126,9 +131,17 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "set_material", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Set Default, Lighting, BackDistortion or File (.efkmat). A path implies File. Blend supports Opacity, Blend, Add, Sub or Mul. Other fields are optional. Use get_appearance to see texture and uniform keys.")]
-		public Task<MaterialInfo> SetMaterial(string id, CancellationToken cancellationToken, string type = null, string path = null,
-			string blend = null, float? emissive = null, float? distortion = null, bool? zWrite = null, bool? zTest = null)
+		[Description("Configure material type, alpha blend mode, emissive scaling, distortion, zWrite and zTest (Basic Render Settings). A path implies type=File.")]
+		public Task<MaterialInfo> SetMaterial(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("Material type: Default, Lighting, BackDistortion or File (.efkmat).")] string type = null,
+			[Description("Absolute or effect-relative .efkmat path (implies type=File).")] string path = null,
+			[Description("Alpha blend mode: Opacity, Blend, Add, Sub or Mul.")] string blend = null,
+			[Description("Emissive scaling >= 0 (Default or Lighting only).")] float? emissive = null,
+			[Description("Distortion intensity (BackDistortion only).")] float? distortion = null,
+			[Description("Write depth buffer.")] bool? zWrite = null,
+			[Description("Perform depth test.")] bool? zTest = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
@@ -163,8 +176,12 @@ namespace Effekseer.Mcp
 
 		[McpServerTool(Name = "set_material_parameter", OpenWorld = false, UseStructuredContent = true)]
 		[Description("Update one exposed numeric or gradient .efkmat uniform. Pass values (1–4 floats matching get_appearance) for numeric uniforms, or gradient for gradient uniforms.")]
-		public Task<MaterialInfo> SetMaterialParameter(string id, string key, CancellationToken cancellationToken,
-			float[] values = null, GradientSpec gradient = null)
+		public Task<MaterialInfo> SetMaterialParameter(
+			[Description("Target node ID from list_nodes.")] string id,
+			[Description("Uniform key from get_appearance material.uniforms.")] string key,
+			CancellationToken cancellationToken,
+			[Description("1 to 4 finite floats matching the uniform dimension.")] float[] values = null,
+			[Description("Gradient object {colorMarkers:[{position,r,g,b,intensity}], alphaMarkers:[{position,alpha}]}.")] GradientSpec gradient = null)
 		{
 			return editor.InvokeAsync(() =>
 			{

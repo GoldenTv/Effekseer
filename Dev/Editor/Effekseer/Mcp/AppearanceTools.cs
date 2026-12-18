@@ -150,7 +150,8 @@ namespace Effekseer.Mcp
 				StandardColorType.Gradient => "RGBA",
 				_ => slot.Fixed.ColorSpace.ToString(),
 			};
-			return new ColorInfo(slot.Name, mode.ToString(), space, slot.Fixed.GetBytes().Select(v => (int)v).ToArray(),
+			return new ColorInfo(slot.Name, mode.ToString(), space,
+				[slot.Fixed.R.Value, slot.Fixed.G.Value, slot.Fixed.B.Value, slot.Fixed.A.Value],
 				mode == StandardColorType.Random ? Range(slot.Random) : null,
 				mode == StandardColorType.Easing ? Range(slot.Easing.Start) : null,
 				mode == StandardColorType.Easing ? Range(slot.Easing.End) : null,
@@ -167,10 +168,17 @@ namespace Effekseer.Mcp
 		public sealed record ColorResult(ColorInfo[] Colors);
 
 		[McpServerTool(Name = "set_color", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Set color channels as integers 0–255 (HSVA hue uses 0–252 in Effekseer). Fixed uses rgba alone. Easing uses rgba and endRgba. Random uses them as min and max. " +
-			"Gradient (Sprite/Model/Track only) uses gradient with colorMarkers (position/r/g/b in 0–1, intensity >= 0) and alphaMarkers (position/alpha in 0–1). Slot all covers all ring bands or track colors.")]
-		public Task<ColorResult> SetColor(string id, CancellationToken cancellationToken, int[] rgba = null, string slot = "all",
-			string mode = "Fixed", int[] endRgba = null, string colorSpace = "RGBA", GradientSpec gradient = null)
+		[Description("Set node color. Modes: Fixed (uses rgba), Random (min=rgba, max=endRgba), Easing (start=rgba, end=endRgba), Gradient (Sprite/Model/Track only; uses gradient). " +
+			"colorSpace: RGBA (0-255 each) or HSVA (hue 0-252, S/V/A 0-255). Use set_curve for FCurve mode.")]
+		public Task<ColorResult> SetColor(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("4 integers [r,g,b,a] (or [h,s,v,a] when colorSpace=HSVA): fixed color, Random min, or Easing start.")] int[] rgba = null,
+			[Description("Color slot: all, Ring(outer/center/inner), Track(left/leftMiddle/center/centerMiddle/right/rightMiddle).")] string slot = "all",
+			[Description("Color mode: Fixed, Random, Easing or Gradient.")] string mode = "Fixed",
+			[Description("4 integers [r,g,b,a] (or [h,s,v,a]): Random max or Easing end.")] int[] endRgba = null,
+			[Description("Color space: RGBA or HSVA (hue 0-252).")] string colorSpace = "RGBA",
+			[Description("Gradient object {colorMarkers:[{position,r,g,b,intensity}], alphaMarkers:[{position,alpha}]} (values in 0-1, intensity>=0).")] GradientSpec gradient = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
@@ -181,6 +189,8 @@ namespace Effekseer.Mcp
 					throw new McpException("Use set_curve for color F-curves.");
 				if (type == StandardColorType.Gradient)
 				{
+					if (rgba != null || endRgba != null)
+						throw new McpException("Provide gradient (not rgba/endRgba) when mode is Gradient.");
 					if (slots.Any(s => s.Standard == null))
 						throw new McpException("Gradient color is only supported on Sprite, Model and Track nodes.");
 					var state = BuildGradientState(gradient);
@@ -194,6 +204,8 @@ namespace Effekseer.Mcp
 					});
 					return new ColorResult(slots.Select(ReadColor).ToArray());
 				}
+				if (gradient != null)
+					throw new McpException("gradient is only used when mode is Gradient.");
 
 				var space = Option<ColorSpace>(colorSpace);
 				int maxFirst = space == ColorSpace.HSVA ? 252 : 255;

@@ -1,5 +1,8 @@
 using System;
+using System.Linq;
 using System.Net;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -10,13 +13,26 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 
 namespace Effekseer.Mcp
 {
 	internal sealed class EditorServer : IDisposable
 	{
 		internal const int DefaultPort = 37260;
+		internal static readonly int RegisteredToolCount = typeof(EditorTools)
+			.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+			.Count(m => m.GetCustomAttribute<McpServerToolAttribute>() != null);
+
 		internal int Port { get; }
+		internal string EndpointUrl => $"http://127.0.0.1:{Port}/mcp";
+		internal long RequestCount => Interlocked.Read(ref requestCount);
+		internal string LastRequestTool => Volatile.Read(ref lastRequestTool);
+		internal string LastRequestTime => Volatile.Read(ref lastRequestTime);
+
+		long requestCount;
+		string lastRequestTool = string.Empty;
+		string lastRequestTime = string.Empty;
 		readonly WebApplication host;
 		readonly Channel<Action> pending = Channel.CreateBounded<Action>(64);
 		readonly CancellationTokenSource shutdown = new CancellationTokenSource();
@@ -43,8 +59,12 @@ namespace Effekseer.Mcp
 			host.Use(async (context, next) =>
 			{
 				var request = context.Request;
-				if (request.Host != new HostString("127.0.0.1", Port) ||
-					(request.Headers.ContainsKey("Origin") && request.Headers.Origin != $"http://127.0.0.1:{Port}"))
+				var hostOk = request.Host == new HostString("127.0.0.1", Port) ||
+					request.Host == new HostString("localhost", Port);
+				var originOk = !request.Headers.ContainsKey("Origin") ||
+					request.Headers.Origin == $"http://127.0.0.1:{Port}" ||
+					request.Headers.Origin == $"http://localhost:{Port}";
+				if (!hostOk || !originOk)
 				{
 					context.Response.StatusCode = StatusCodes.Status403Forbidden;
 					return;
@@ -66,8 +86,15 @@ namespace Effekseer.Mcp
 			if (pending.Reader.TryRead(out var execute)) execute();
 		}
 
-		internal async Task<T> InvokeAsync<T>(Func<T> action, CancellationToken cancellationToken)
+		internal async Task<T> InvokeAsync<T>(Func<T> action, CancellationToken cancellationToken,
+			[CallerMemberName] string caller = null, bool trackStats = true)
 		{
+			if (trackStats && !string.IsNullOrEmpty(caller))
+			{
+				Interlocked.Increment(ref requestCount);
+				Volatile.Write(ref lastRequestTool, caller);
+				Volatile.Write(ref lastRequestTime, DateTime.Now.ToString("HH:mm:ss"));
+			}
 			using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, shutdown.Token);
 			timeout.CancelAfter(TimeSpan.FromSeconds(5));
 			var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -104,7 +131,8 @@ namespace Effekseer.Mcp
 		{
 			pending.Writer.TryComplete();
 			shutdown.Cancel();
-			host.StopAsync().GetAwaiter().GetResult();
+			using var stopCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+			host.StopAsync(stopCts.Token).GetAwaiter().GetResult();
 			host.DisposeAsync().AsTask().GetAwaiter().GetResult();
 			shutdown.Dispose();
 		}

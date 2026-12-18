@@ -14,7 +14,6 @@ namespace Effekseer
 	public class App : Application
 	{
 		swig.DeviceType deviceType;
-		internal Mcp.EditorServer McpServer { get; set; }
 
 		protected override void OnInitialize()
 		{
@@ -50,6 +49,7 @@ namespace Effekseer
 				typeof(Dock.AdvancedRenderCommonValues),
 				typeof(Dock.Profiler),
 				typeof(Dock.GpuParticlesValues),
+				typeof(Dock.Mcp),
 			};
 
 			System.OperatingSystem os = System.Environment.OSVersion;
@@ -67,15 +67,18 @@ namespace Effekseer
 			{
 				throw new InvalidOperationException("Initialization failed.");
 			}
+
+			Mcp.McpController.LoadConfig();
 		}
 
 		protected override void OnUpdate()
 		{
-			McpServer?.Update();
+			Mcp.McpController.Update();
 		}
 
 		protected override void OnTerminate()
 		{
+			Mcp.McpController.Shutdown();
 		}
 
 		protected override void OnCreateMainMenu()

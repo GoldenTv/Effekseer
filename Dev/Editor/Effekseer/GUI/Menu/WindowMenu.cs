@@ -31,6 +31,7 @@ namespace Effekseer.GUI.Menu
 			new DockSettings("Environment_Name", typeof(Dock.Environement), Icons.PanelEnvironment),
 			new DockSettings("Behavior", typeof(Dock.BehaviorValues), Icons.PanelBehavior),
 			new DockSettings("Network", typeof(Dock.Network), Icons.PanelNetwork),
+			new DockSettings("MCP Server", typeof(Dock.Mcp), Icons.PanelNetwork),
 			new DockSettings("Recorder", typeof(Dock.Recorder), Icons.PanelRecorder),
 			new DockSettings("FileBrowser", typeof(Dock.FileBrowser), Icons.PanelFileBrowser),
 			new DockSettings("Options", typeof(Dock.Option), Icons.PanelOptions),

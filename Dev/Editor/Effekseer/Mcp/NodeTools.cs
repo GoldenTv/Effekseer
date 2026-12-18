@@ -21,7 +21,7 @@ namespace Effekseer.Mcp
 
 		string Id(NodeBase node) => ids.GetValue(node, _ => Guid.NewGuid().ToString("N"));
 
-		public sealed record NodeInfo(string Id, string Path, string Name, string Renderer, bool IsRendered, bool IsSelected);
+		public sealed record NodeInfo(string Id, string ParentId, string Path, string Name, string Renderer, bool IsRendered, bool IsSelected);
 		public sealed record EffectSnapshot(string FileName, bool IsChanged, List<NodeInfo> Nodes);
 		public sealed record Position([property: JsonRequired] float X, [property: JsonRequired] float Y, [property: JsonRequired] float Z);
 		public sealed record NodeDetails(NodeInfo Node, string ParentId, string[] Children, int? LifeMin, int? LifeMax,
@@ -55,7 +55,7 @@ namespace Effekseer.Mcp
 		NodeInfo Describe(NodeBase node, string path)
 		{
 			var renderer = node is Node child ? child.DrawingValues.Type.Value.ToString() : "Root";
-			return new NodeInfo(Id(node), path, node.Name.Value, renderer, node.IsRendered.Value, node == Core.SelectedNode);
+			return new NodeInfo(Id(node), node.Parent == null ? null : Id(node.Parent), path, node.Name.Value, renderer, node.IsRendered.Value, node == Core.SelectedNode);
 		}
 
 		NodeDetails Details(NodeBase node, string path)
@@ -102,8 +102,12 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "add_node", Destructive = false, OpenWorld = false, UseStructuredContent = true)]
-		[Description("Append a child to parentId as one undo step. Use the root ID to create a top-level node. Renderer may be None, Sprite, Ribbon, Track, Ring or Model.")]
-		public Task<NodeDetails> AddNode(string parentId, string name, CancellationToken cancellationToken, string renderer = "Sprite")
+		[Description("Append a child to parentId as one undo step. Use the root ID to create a top-level node. Renderer: None, Sprite, Ribbon, Track, Ring or Model.")]
+		public Task<NodeDetails> AddNode(
+			[Description("Parent node ID (use rootId for top-level nodes).")] string parentId,
+			[Description("Single-line non-empty node name.")] string name,
+			CancellationToken cancellationToken,
+			[Description("Renderer type: None, Sprite, Ribbon, Track, Ring or Model.")] string renderer = "Sprite")
 		{
 			return editor.InvokeAsync(() =>
 			{
@@ -112,26 +116,29 @@ namespace Effekseer.Mcp
 				ValidateName(name);
 				var type = ParseRenderer(renderer);
 				var childPath = path.TrimEnd('/') + "/" + parent.Children.Count;
-				CommandManager.StartCollection();
-				try
+				Node child = null;
+				Edit(() =>
 				{
-					var child = parent.AddChild();
+					child = parent.AddChild();
 					child.Name.Value = name;
 					child.DrawingValues.Type.Value = type;
-					return Details(child, childPath);
-				}
-				finally
-				{
-					CommandManager.EndCollection();
-				}
+				});
+				return Details(child, childPath);
 			}, cancellationToken);
 		}
 
 		[McpServerTool(Name = "update_node", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Change specified fields in one undo step. lifeFrames sets a fixed lifetime. maxGeneration sets a finite limit. " +
-			"fixedPosition takes all of x,y,z and requires fixed position mode. Renderer may be None, Sprite, Ribbon, Track, Ring or Model.")]
-		public Task<NodeDetails> UpdateNode(string id, CancellationToken cancellationToken, string name = null,
-			bool? isRendered = null, string renderer = null, int? lifeFrames = null, int? maxGeneration = null, Position fixedPosition = null)
+		[Description("Change basic node fields in one undo step. lifeFrames sets a fixed lifetime. maxGeneration sets a finite limit. " +
+			"fixedPosition takes {x,y,z} and requires Fixed position mode. Renderer: None, Sprite, Ribbon, Track, Ring or Model.")]
+		public Task<NodeDetails> UpdateNode(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("New single-line node name.")] string name = null,
+			[Description("Whether this node is rendered in preview/export.")] bool? isRendered = null,
+			[Description("Renderer type: None, Sprite, Ribbon, Track, Ring or Model.")] string renderer = null,
+			[Description("Fixed lifetime in frames (>= 1).")] int? lifeFrames = null,
+			[Description("Finite generation count (>= 1).")] int? maxGeneration = null,
+			[Description("Fixed position object {x, y, z} (node must be in Fixed location mode).")] Position fixedPosition = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
@@ -152,8 +159,7 @@ namespace Effekseer.Mcp
 					!float.IsFinite(fixedPosition.X) || !float.IsFinite(fixedPosition.Y) || !float.IsFinite(fixedPosition.Z)))
 					throw new McpException("A fixed position requires finite coordinates and a static, fixed-position node.");
 
-				CommandManager.StartCollection();
-				try
+				Edit(() =>
 				{
 					if (name != null) node.Name.Value = name;
 					if (isRendered.HasValue) node.IsRendered.Value = isRendered.Value;
@@ -174,11 +180,7 @@ namespace Effekseer.Mcp
 						position.Y.Value = fixedPosition.Y;
 						position.Z.Value = fixedPosition.Z;
 					}
-				}
-				finally
-				{
-					CommandManager.EndCollection();
-				}
+				});
 				return Details(node, path);
 			}, cancellationToken);
 		}

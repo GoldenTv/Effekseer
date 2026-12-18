@@ -79,7 +79,11 @@ namespace Effekseer.Mcp
 
 		[McpServerTool(Name = "get_curve", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
 		[Description("Read F-curve keys, handles, timeline, edges and optional sample at an integer frame or lifetime percent. Use get_appearance for channels.")]
-		public Task<CurveInfo> GetCurve(string id, string channel, CancellationToken cancellationToken, int? sample = null)
+		public Task<CurveInfo> GetCurve(
+			[Description("Target node ID from list_nodes.")] string id,
+			[Description("Channel name from get_appearance curveChannels (e.g. position.x, rotation.z, scale.uniform, uvStart.x, color.a).")] string channel,
+			CancellationToken cancellationToken,
+			[Description("Optional integer frame or lifetime percent to evaluate.")] int? sample = null)
 		{
 			return editor.InvokeAsync(() => ReadCurve(Channel(id, channel), sample), cancellationToken);
 		}
@@ -119,12 +123,19 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "set_curve", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Replace one F-curve's sorted keys (frame, value, Linear or Bezier interpolation, optional absolute left/right x,y handles). [] clears keys. " +
-			"Examples: position.x, rotation.y (degrees), scale.uniform, color.a. Timeline Time (frames) or Percent is shared by sibling channels. " +
-			"Edges are Constant, Loop or LoopInversely. Activates the curve mode by default.")]
-		public Task<CurveInfo> SetCurve(string id, string channel, Keyframe[] keys, CancellationToken cancellationToken,
-			string timeline = null, string startEdge = null, string endEdge = null, int? sampling = null,
-			float? offsetMin = null, float? offsetMax = null, bool activate = true)
+		[Description("Replace one F-curve's sorted keys and activate the F-curve mode by default. Keys: [{frame, value, interpolation:'Linear'|'Bezier', left?:{x,y}, right?:{x,y}}]. [] clears keys.")]
+		public Task<CurveInfo> SetCurve(
+			[Description("Target node ID from list_nodes.")] string id,
+			[Description("Channel name from get_appearance curveChannels (e.g. position.x, rotation.y, scale.uniform, color.a).")] string channel,
+			[Description("Sorted unique-frame keys [{frame, value, interpolation?:'Linear'|'Bezier', left?:{x,y}, right?:{x,y}}].")] Keyframe[] keys,
+			CancellationToken cancellationToken,
+			[Description("Timeline mode (shared by sibling channels): Time or Percent.")] string timeline = null,
+			[Description("Edge before first key: Constant, Loop or LoopInversely.")] string startEdge = null,
+			[Description("Edge after last key: Constant, Loop or LoopInversely.")] string endEdge = null,
+			[Description("Sampling resolution integer in [1, 1000000].")] int? sampling = null,
+			[Description("Minimum random offset (<= offsetMax).")] float? offsetMin = null,
+			[Description("Maximum random offset (>= offsetMin).")] float? offsetMax = null,
+			[Description("Switch the property's mode to FCurve (default true).")] bool activate = true)
 		{
 			return editor.InvokeAsync(() =>
 			{

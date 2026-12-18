@@ -58,15 +58,24 @@ namespace Effekseer.Mcp
 
 		[McpServerTool(Name = "set_depth", OpenWorld = false, UseStructuredContent = true)]
 		[Description("Update DepthValues (depth offset, z-sort, depth clipping, scaling suppression and drawing priority [-255,255]) in one undo step.")]
-		public Task<DepthInfo> SetDepth(string id, CancellationToken cancellationToken,
-			float? depthOffset = null, bool? scaleDependsOnDepthOffset = null, bool? depthOffsetDependsOnScale = null,
-			string zSort = null, int? depthClipping = null, bool? depthClippingInfinite = null,
-			float? suppressionOfScalingByDepth = null, int? drawingPriority = null)
+		public Task<DepthInfo> SetDepth(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("Camera-axis depth offset.")] float? depthOffset = null,
+			[Description("Scale particle with depth offset.")] bool? scaleDependsOnDepthOffset = null,
+			[Description("Scale depth offset with particle scale.")] bool? depthOffsetDependsOnScale = null,
+			[Description("Z-sort order: None, NormalOrder or ReverseOrder.")] string zSort = null,
+			[Description("Finite depth clipping distance (>= 16). Cannot combine with depthClippingInfinite=true.")] int? depthClipping = null,
+			[Description("Infinite depth clipping. Cannot combine with depthClipping.")] bool? depthClippingInfinite = null,
+			[Description("Suppression of perspective scaling in [0, 1].")] float? suppressionOfScalingByDepth = null,
+			[Description("Drawing priority integer in [-255, 255].")] int? drawingPriority = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
 				var d = EffectNode(id).DepthValues;
 				if (depthOffset.HasValue && !float.IsFinite(depthOffset.Value)) throw new McpException("depthOffset must be finite.");
+				if (depthClippingInfinite == true && depthClipping.HasValue)
+					throw new McpException("Cannot set both depthClippingInfinite=true and depthClipping.");
 				if (depthClipping.HasValue && depthClipping < 16) throw new McpException("depthClipping must be >= 16.");
 				if (suppressionOfScalingByDepth.HasValue && (!float.IsFinite(suppressionOfScalingByDepth.Value) || suppressionOfScalingByDepth < 0 || suppressionOfScalingByDepth > 1))
 					throw new McpException("suppressionOfScalingByDepth must be in [0,1].");
@@ -89,17 +98,31 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "set_kill_rule", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Configure KillRulesValues (None, Box, Height or Sphere) in one undo step.")]
-		public Task<KillRuleInfo> SetKillRule(string id, CancellationToken cancellationToken,
-			string type = null, bool? applyScaleAndRotation = null,
-			float[] boxCenter = null, float[] boxSize = null, bool? boxKillInside = null,
-			string planeAxis = null, float? planeOffset = null,
-			float[] sphereCenter = null, float? sphereRadius = null, bool? sphereKillInside = null)
+		[Description("Configure KillRulesValues in one undo step. Types: None, Box (boxCenter/boxSize/boxKillInside), Height (planeAxis/planeOffset), Sphere (sphereCenter/sphereRadius/sphereKillInside).")]
+		public Task<KillRuleInfo> SetKillRule(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("Kill rule type: None, Box, Height or Sphere.")] string type = null,
+			[Description("Apply node scale and rotation to kill volume.")] bool? applyScaleAndRotation = null,
+			[Description("Box center [x,y,z] (Box only).")] float[] boxCenter = null,
+			[Description("Box size [x,y,z] >= 0 (Box only).")] float[] boxSize = null,
+			[Description("Kill inside box if true, outside if false (Box only).")] bool? boxKillInside = null,
+			[Description("Plane axis (Height only): XPositive, XNegative, YPositive, YNegative, ZPositive or ZNegative.")] string planeAxis = null,
+			[Description("Plane offset distance (Height only).")] float? planeOffset = null,
+			[Description("Sphere center [x,y,z] (Sphere only).")] float[] sphereCenter = null,
+			[Description("Sphere radius >= 0 (Sphere only).")] float? sphereRadius = null,
+			[Description("Kill inside sphere if true, outside if false (Sphere only).")] bool? sphereKillInside = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
 				var k = EffectNode(id).KillRulesValues;
 				var t = type == null ? k.Type.Value : Option<KillRulesValues.KillType>(type);
+				if (t != KillRulesValues.KillType.Box && (boxCenter != null || boxSize != null || boxKillInside.HasValue))
+					throw new McpException("boxCenter, boxSize and boxKillInside require type=Box.");
+				if (t != KillRulesValues.KillType.Height && (planeAxis != null || planeOffset.HasValue))
+					throw new McpException("planeAxis and planeOffset require type=Height.");
+				if (t != KillRulesValues.KillType.Sphere && (sphereCenter != null || sphereRadius.HasValue || sphereKillInside.HasValue))
+					throw new McpException("sphereCenter, sphereRadius and sphereKillInside require type=Sphere.");
 				if (boxSize != null && (boxSize.Length != 3 || boxSize.Any(v => !float.IsFinite(v) || v < 0)))
 					throw new McpException("boxSize must be 3 nonnegative finite numbers.");
 				if (planeOffset.HasValue && !float.IsFinite(planeOffset.Value)) throw new McpException("planeOffset must be finite.");
@@ -133,10 +156,17 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "set_collision", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Configure CollisionsValues (ground/scene collision, bounce, height, friction, coordinateSystem, lifetimeReduction) in one undo step.")]
-		public Task<CollisionInfo> SetCollision(string id, CancellationToken cancellationToken,
-			bool? groundEnabled = null, bool? sceneEnabled = null, FloatRange bounce = null, float? height = null,
-			FloatRange friction = null, string coordinateSystem = null, FloatRange lifetimeReduction = null)
+		[Description("Configure CollisionsValues in one undo step. Float ranges use {min, max?} (omit max for fixed value).")]
+		public Task<CollisionInfo> SetCollision(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("Enable ground plane collision.")] bool? groundEnabled = null,
+			[Description("Enable scene collision.")] bool? sceneEnabled = null,
+			[Description("Bounce coefficient FloatRange {min, max?}.")] FloatRange bounce = null,
+			[Description("Ground collision plane Y height.")] float? height = null,
+			[Description("Friction FloatRange {min, max?} in [0, 1].")] FloatRange friction = null,
+			[Description("Collision coordinate system: Local or World.")] string coordinateSystem = null,
+			[Description("Lifetime reduction per collision FloatRange {min, max?} >= 0.")] FloatRange lifetimeReduction = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
@@ -158,10 +188,18 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "set_sound", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Configure SoundValues (.wav wave path, volume [0,1], pitch [-2,2], panType Sound2D/Sound3D, pan [-1,1], distance and delay frames) in one undo step.")]
-		public Task<SoundInfo> SetSound(string id, CancellationToken cancellationToken,
-			bool? enabled = null, string wavePath = null, FloatRange volume = null, FloatRange pitch = null,
-			string panType = null, FloatRange pan = null, float? distance = null, IntRange delay = null)
+		[Description("Configure SoundValues in one undo step. Ranges use {min, max?}.")]
+		public Task<SoundInfo> SetSound(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("Enable or disable sound playback.")] bool? enabled = null,
+			[Description("Absolute or effect-relative .wav file path, or empty string to clear.")] string wavePath = null,
+			[Description("Volume FloatRange {min, max?} in [0, 1].")] FloatRange volume = null,
+			[Description("Pitch FloatRange {min, max?} in [-2, 2].")] FloatRange pitch = null,
+			[Description("Pan mode: Sound2D or Sound3D.")] string panType = null,
+			[Description("2D pan FloatRange {min, max?} in [-1, 1].")] FloatRange pan = null,
+			[Description("3D attenuation distance.")] float? distance = null,
+			[Description("Delay frames IntRange {min, max?} >= 0.")] IntRange delay = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
@@ -195,21 +233,26 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "get_dynamic", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
-		[Description("Read effect-wide dynamic inputs and dynamic equations (expressions).")]
+		[Description("Read effect-wide dynamic inputs (@In0..@In3) and dynamic equations (expressions).")]
 		public Task<DynamicInfo> GetDynamic(CancellationToken cancellationToken)
 		{
 			return editor.InvokeAsync(ReadDynamic, cancellationToken);
 		}
 
 		[McpServerTool(Name = "set_dynamic", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Update dynamic input default values and/or add, update or delete a dynamic equation (action: none, add, update, delete).")]
-		public Task<DynamicInfo> SetDynamic(CancellationToken cancellationToken, float[] inputs = null,
-			string action = "none", int? equationIndex = null, string name = null, string code = null)
+		[Description("Update up to 4 dynamic input defaults (@In0..@In3) and/or add, update or delete a dynamic equation.")]
+		public Task<DynamicInfo> SetDynamic(CancellationToken cancellationToken,
+			[Description("Up to 4 finite floats for @In0..@In3.")] float[] inputs = null,
+			[Description("Equation operation: none, add, update or delete.")] string action = "none",
+			[Description("Zero-based equation index from get_dynamic (required for update/delete).")] int? equationIndex = null,
+			[Description("Equation name (for add/update).")] string name = null,
+			[Description("Equation expression code (for add/update), e.g. '@O.x = @In0'.")] string code = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
-				if (inputs != null && (inputs.Length > 64 || !inputs.All(float.IsFinite)))
-					throw new McpException("inputs must contain at most 64 finite numbers.");
+				const int MaxDynamicInputs = 4;
+				if (inputs != null && (inputs.Length > MaxDynamicInputs || !inputs.All(float.IsFinite)))
+					throw new McpException($"Effekseer supports at most {MaxDynamicInputs} finite dynamic inputs (@In0..@In3).");
 				var act = (action ?? "none").ToLowerInvariant();
 				if (act is not ("none" or "add" or "update" or "delete"))
 					throw new McpException("action must be none, add, update or delete.");

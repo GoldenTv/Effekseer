@@ -301,19 +301,35 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "set_common", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Update CommonValues (life range, generation count/timing/triggers, parent binding, steering and removal rules) in one undo step.")]
-		public Task<CommonInfo> SetCommon(string id, CancellationToken cancellationToken,
-			IntRange life = null, int? maxGeneration = null, bool? infiniteGeneration = null,
-			string generationTiming = null, FloatRange generationTime = null, FloatRange generationTimeOffset = null,
-			string toStartGeneration = null, string toStopGeneration = null, string trigger = null, IntRange triggerCount = null,
-			string locationEffectType = null, string rotationEffectType = null, string scaleEffectType = null,
-			FloatRange maxFollowSpeed = null, FloatRange steeringSpeed = null,
-			bool? removeWhenLifeIsExtinct = null, bool? removeWhenParentIsRemoved = null,
-			bool? removeWhenAllChildrenAreRemoved = null, string triggerToRemove = null)
+		[Description("Update CommonValues (Basic Settings) in one undo step. IntRange/FloatRange use {min, max?} (omit max for a fixed value).")]
+		public Task<CommonInfo> SetCommon(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("Particle lifetime in frames IntRange {min, max?} >= 1.")] IntRange life = null,
+			[Description("Finite generation count >= 1. Cannot combine with infiniteGeneration=true.")] int? maxGeneration = null,
+			[Description("Spawn indefinitely. Cannot combine with maxGeneration.")] bool? infiniteGeneration = null,
+			[Description("Generation timing: Continuous or Trigger.")] string generationTiming = null,
+			[Description("Frames between spawns FloatRange {min, max?} >= 0.00001.")] FloatRange generationTime = null,
+			[Description("Initial spawn delay FloatRange {min, max?}.")] FloatRange generationTimeOffset = null,
+			[Description("Start trigger: None, Trigger0..Trigger3, ParentRemoved or ParentCollided.")] string toStartGeneration = null,
+			[Description("Stop trigger: None, Trigger0..Trigger3, ParentRemoved or ParentCollided.")] string toStopGeneration = null,
+			[Description("Spawn trigger: None, Trigger0..Trigger3, ParentRemoved or ParentCollided.")] string trigger = null,
+			[Description("Spawn count per trigger IntRange {min, max?} >= 0.")] IntRange triggerCount = null,
+			[Description("Location inheritance: NotBind, NotBind_Root, WhenCreating, Already, NotBind_FollowParent or WhenCreating_FollowParent.")] string locationEffectType = null,
+			[Description("Rotation inheritance: NotBind, NotBind_Root, WhenCreating or Already.")] string rotationEffectType = null,
+			[Description("Scale inheritance: NotBind, NotBind_Root, WhenCreating or Already.")] string scaleEffectType = null,
+			[Description("Steering max follow speed FloatRange {min, max?} >= 0.")] FloatRange maxFollowSpeed = null,
+			[Description("Steering speed FloatRange {min, max?} in [0, 100].")] FloatRange steeringSpeed = null,
+			[Description("Remove particle when lifetime expires.")] bool? removeWhenLifeIsExtinct = null,
+			[Description("Remove particle when parent is removed.")] bool? removeWhenParentIsRemoved = null,
+			[Description("Remove particle when all children are removed.")] bool? removeWhenAllChildrenAreRemoved = null,
+			[Description("Removal trigger: None, Trigger0..Trigger3, ParentRemoved or ParentCollided.")] string triggerToRemove = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
 				var c = EffectNode(id).CommonValues;
+				if (infiniteGeneration == true && maxGeneration.HasValue)
+					throw new McpException("Cannot set both infiniteGeneration=true and maxGeneration.");
 				if (maxGeneration.HasValue && maxGeneration.Value < 1) throw new McpException("maxGeneration must be >= 1.");
 				var timing = generationTiming == null ? (CommonValues.GenerationTimingType?)null : Option<CommonValues.GenerationTimingType>(generationTiming);
 				var startTrig = toStartGeneration == null ? (TriggerType?)null : Option<TriggerType>(toStartGeneration);
@@ -361,16 +377,38 @@ namespace Effekseer.Mcp
 
 		[McpServerTool(Name = "set_motion", OpenWorld = false, UseStructuredContent = true)]
 		[Description("Set location, rotation or scale mode and parameters in one undo step. " +
+			"Vec3Range is {min:[x,y,z], max?:[x,y,z]}; FloatRange is {min, max?}. " +
 			"location modes: Fixed, PVA, Easing, LocationFCurve, NurbsCurve, ViewOffset. " +
 			"rotation modes: Fixed, PVA, Easing, AxisPVA, AxisEasing, RotationFCurve, RotateToViewpoint, RotateToVelocity. " +
 			"scale modes: Fixed, PVA, Easing, SinglePVA, SingleEasing, FCurve, SingleFCurve.")]
-		public Task<MotionInfo> SetMotion(string id, string property, CancellationToken cancellationToken,
-			string mode = null, float[] fixedValue = null, Vec3Range initial = null, Vec3Range velocity = null, Vec3Range acceleration = null,
-			Vec3Range start = null, Vec3Range middle = null, Vec3Range end = null,
-			FloatRange scalarInitial = null, FloatRange scalarVelocity = null, FloatRange scalarAcceleration = null,
-			FloatRange scalarStart = null, FloatRange scalarMiddle = null, FloatRange scalarEnd = null,
-			Vec3Range axis = null, bool? middleEnabled = null, string easingType = null, string startSpeed = null, string endSpeed = null,
-			string curvePath = null, float? curveScale = null, float? moveSpeed = null, string loopType = null, string velocityAxis = null)
+		public Task<MotionInfo> SetMotion(
+			[Description("Target node ID from list_nodes.")] string id,
+			[Description("Transform property: location, rotation or scale.")] string property,
+			CancellationToken cancellationToken,
+			[Description("Motion mode (see tool description). Omit to keep current mode.")] string mode = null,
+			[Description("Fixed [x,y,z] (mode=Fixed).")] float[] fixedValue = null,
+			[Description("PVA initial Vec3Range {min:[x,y,z], max?:[x,y,z]} (mode=PVA).")] Vec3Range initial = null,
+			[Description("PVA velocity Vec3Range {min:[x,y,z], max?:[x,y,z]} (mode=PVA).")] Vec3Range velocity = null,
+			[Description("PVA acceleration Vec3Range {min:[x,y,z], max?:[x,y,z]} (mode=PVA).")] Vec3Range acceleration = null,
+			[Description("Easing start Vec3Range {min:[x,y,z], max?:[x,y,z]} (mode=Easing).")] Vec3Range start = null,
+			[Description("Easing middle Vec3Range {min:[x,y,z], max?:[x,y,z]} (mode=Easing).")] Vec3Range middle = null,
+			[Description("Easing end Vec3Range {min:[x,y,z], max?:[x,y,z]} (mode=Easing).")] Vec3Range end = null,
+			[Description("Scalar initial FloatRange {min, max?} (AxisPVA, SinglePVA, or ViewOffset distance >= 0).")] FloatRange scalarInitial = null,
+			[Description("Scalar velocity FloatRange {min, max?} (AxisPVA or SinglePVA).")] FloatRange scalarVelocity = null,
+			[Description("Scalar acceleration FloatRange {min, max?} (AxisPVA or SinglePVA).")] FloatRange scalarAcceleration = null,
+			[Description("Scalar easing start FloatRange {min, max?} (AxisEasing or SingleEasing).")] FloatRange scalarStart = null,
+			[Description("Scalar easing middle FloatRange {min, max?} (AxisEasing or SingleEasing).")] FloatRange scalarMiddle = null,
+			[Description("Scalar easing end FloatRange {min, max?} (AxisEasing or SingleEasing).")] FloatRange scalarEnd = null,
+			[Description("Rotation axis Vec3Range {min:[x,y,z], max?:[x,y,z]} (AxisPVA or AxisEasing).")] Vec3Range axis = null,
+			[Description("Enable easing middle point (Easing, AxisEasing or SingleEasing).")] bool? middleEnabled = null,
+			[Description("EasingType: LeftRightSpeed, Linear, EaseIn/Out/InOut + Quadratic|Cubic|Quartic|Quintic|Back|Bounce.")] string easingType = null,
+			[Description("LeftRightSpeed start speed: StartSlowly3, StartSlowly2, StartSlowly1, Start, StartRapidly1, StartRapidly2, StartRapidly3.")] string startSpeed = null,
+			[Description("LeftRightSpeed end speed: EndSlowly3, EndSlowly2, EndSlowly1, End, EndRapidly1, EndRapidly2, EndRapidly3.")] string endSpeed = null,
+			[Description("NURBS curve file path (.efkcurve/.fbx), or empty string to clear (location NurbsCurve).")] string curvePath = null,
+			[Description("NURBS curve scale (location NurbsCurve).")] float? curveScale = null,
+			[Description("NURBS move speed >= 0 (location NurbsCurve).")] float? moveSpeed = null,
+			[Description("NURBS loop mode: Repeat or Stop (location NurbsCurve).")] string loopType = null,
+			[Description("Velocity alignment axis (rotation RotateToVelocity): XPositive, XNegative, YPositive, YNegative, ZPositive or ZNegative.")] string velocityAxis = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
@@ -394,6 +432,13 @@ namespace Effekseer.Mcp
 				if (curveScale.HasValue && !float.IsFinite(curveScale.Value))
 					throw new McpException("curveScale must be finite.");
 
+				bool hasVecPva = initial != null || velocity != null || acceleration != null;
+				bool hasVecEase = start != null || middle != null || end != null;
+				bool hasScalarVelAcc = scalarVelocity != null || scalarAcceleration != null;
+				bool hasScalarEase = scalarStart != null || scalarMiddle != null || scalarEnd != null;
+				bool hasEaseMeta = middleEnabled.HasValue || easingType != null || startSpeed != null || endSpeed != null;
+				bool hasNurbs = resolvedCurve != null || curveScale.HasValue || moveSpeed.HasValue || loopType != null;
+
 				MotionInfo result = null;
 				Edit(() =>
 				{
@@ -401,6 +446,18 @@ namespace Effekseer.Mcp
 					{
 						var loc = node.LocationValues;
 						var t = mode == null ? loc.Type.Value : Option<LocationValues.ParamaterType>(mode);
+						if (fixedValue != null && t != LocationValues.ParamaterType.Fixed)
+							throw new McpException("fixedValue requires location mode=Fixed.");
+						if (hasVecPva && t != LocationValues.ParamaterType.PVA)
+							throw new McpException("initial/velocity/acceleration require location mode=PVA.");
+						if ((hasVecEase || hasEaseMeta) && t != LocationValues.ParamaterType.Easing)
+							throw new McpException("Easing parameters require location mode=Easing.");
+						if (hasNurbs && t != LocationValues.ParamaterType.NurbsCurve)
+							throw new McpException("curvePath/curveScale/moveSpeed/loopType require location mode=NurbsCurve.");
+						if (scalarInitial != null && t != LocationValues.ParamaterType.ViewOffset)
+							throw new McpException("scalarInitial requires location mode=ViewOffset.");
+						if (hasScalarVelAcc || hasScalarEase || axis != null || velocityAxis != null)
+							throw new McpException("scalarVelocity/scalarAcceleration/scalarStart..End/axis/velocityAxis are not valid for location.");
 						loc.Type.Value = t;
 						switch (t)
 						{
@@ -431,6 +488,24 @@ namespace Effekseer.Mcp
 					{
 						var rot = node.RotationValues;
 						var t = mode == null ? rot.Type.Value : Option<RotationValues.ParamaterType>(mode);
+						if (fixedValue != null && t != RotationValues.ParamaterType.Fixed)
+							throw new McpException("fixedValue requires rotation mode=Fixed.");
+						if (hasVecPva && t != RotationValues.ParamaterType.PVA)
+							throw new McpException("initial/velocity/acceleration require rotation mode=PVA.");
+						if (hasVecEase && t != RotationValues.ParamaterType.Easing)
+							throw new McpException("start/middle/end require rotation mode=Easing.");
+						if ((scalarInitial != null || hasScalarVelAcc) && t != RotationValues.ParamaterType.AxisPVA)
+							throw new McpException("scalarInitial/scalarVelocity/scalarAcceleration require rotation mode=AxisPVA.");
+						if (hasScalarEase && t != RotationValues.ParamaterType.AxisEasing)
+							throw new McpException("scalarStart/scalarMiddle/scalarEnd require rotation mode=AxisEasing.");
+						if (axis != null && t is not (RotationValues.ParamaterType.AxisPVA or RotationValues.ParamaterType.AxisEasing))
+							throw new McpException("axis requires rotation mode=AxisPVA or AxisEasing.");
+						if (hasEaseMeta && t is not (RotationValues.ParamaterType.Easing or RotationValues.ParamaterType.AxisEasing))
+							throw new McpException("Easing parameters require rotation mode=Easing or AxisEasing.");
+						if (velocityAxis != null && t != RotationValues.ParamaterType.RotateToVelocity)
+							throw new McpException("velocityAxis requires rotation mode=RotateToVelocity.");
+						if (hasNurbs)
+							throw new McpException("NURBS curve parameters are only valid for location.");
 						rot.Type.Value = t;
 						switch (t)
 						{
@@ -465,6 +540,20 @@ namespace Effekseer.Mcp
 					{
 						var scale = node.ScalingValues;
 						var t = mode == null ? scale.Type.Value : Option<ScaleValues.ParamaterType>(mode);
+						if (fixedValue != null && t != ScaleValues.ParamaterType.Fixed)
+							throw new McpException("fixedValue requires scale mode=Fixed.");
+						if (hasVecPva && t != ScaleValues.ParamaterType.PVA)
+							throw new McpException("initial/velocity/acceleration require scale mode=PVA.");
+						if (hasVecEase && t != ScaleValues.ParamaterType.Easing)
+							throw new McpException("start/middle/end require scale mode=Easing.");
+						if ((scalarInitial != null || hasScalarVelAcc) && t != ScaleValues.ParamaterType.SinglePVA)
+							throw new McpException("scalarInitial/scalarVelocity/scalarAcceleration require scale mode=SinglePVA.");
+						if (hasScalarEase && t != ScaleValues.ParamaterType.SingleEasing)
+							throw new McpException("scalarStart/scalarMiddle/scalarEnd require scale mode=SingleEasing.");
+						if (hasEaseMeta && t is not (ScaleValues.ParamaterType.Easing or ScaleValues.ParamaterType.SingleEasing))
+							throw new McpException("Easing parameters require scale mode=Easing or SingleEasing.");
+						if (axis != null || velocityAxis != null || hasNurbs)
+							throw new McpException("axis, velocityAxis and NURBS curve parameters are not valid for scale.");
 						scale.Type.Value = t;
 						switch (t)
 						{
@@ -496,17 +585,51 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "set_spawn", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Configure GenerationLocationValues (spawning shape): Point, Sphere, Circle, Line or Model.")]
-		public Task<SpawnInfo> SetSpawn(string id, CancellationToken cancellationToken, string type = null, bool? effectsRotation = null,
-			Vec3Range pointLocation = null, FloatRange radius = null, FloatRange rotationX = null, FloatRange rotationY = null,
-			string axisDirection = null, int? division = null, FloatRange angleStart = null, FloatRange angleEnd = null, FloatRange angleNoise = null,
-			Vec3Range lineStart = null, Vec3Range lineEnd = null, FloatRange lineNoise = null, string subType = null,
-			string modelReference = null, string modelPath = null, int? externalModelIndex = null, string coordinate = null)
+		[Description("Configure GenerationLocationValues (Spawning Method): Point, Sphere, Circle, Line or Model. " +
+			"Vec3Range is {min:[x,y,z], max?:[x,y,z]}; FloatRange is {min, max?}.")]
+		public Task<SpawnInfo> SetSpawn(
+			[Description("Target node ID from list_nodes.")] string id,
+			CancellationToken cancellationToken,
+			[Description("Spawn shape: Point, Sphere, Circle, Line or Model.")] string type = null,
+			[Description("Align spawned particle rotation to shape normal/tangent.")] bool? effectsRotation = null,
+			[Description("Point spawn location Vec3Range (Point only).")] Vec3Range pointLocation = null,
+			[Description("Radius FloatRange (Sphere >= 0, or Circle).")] FloatRange radius = null,
+			[Description("Sphere X angle FloatRange in degrees (Sphere only).")] FloatRange rotationX = null,
+			[Description("Sphere Y angle FloatRange in degrees (Sphere only).")] FloatRange rotationY = null,
+			[Description("Circle axis (Circle only): XAxis, YAxis or ZAxis.")] string axisDirection = null,
+			[Description("Vertex division count >= 1 (Circle or Line).")] int? division = null,
+			[Description("Circle angle start FloatRange in degrees (Circle only).")] FloatRange angleStart = null,
+			[Description("Circle angle end FloatRange in degrees (Circle only).")] FloatRange angleEnd = null,
+			[Description("Circle angle noise FloatRange in degrees (Circle only).")] FloatRange angleNoise = null,
+			[Description("Line start Vec3Range (Line only).")] Vec3Range lineStart = null,
+			[Description("Line end Vec3Range (Line only).")] Vec3Range lineEnd = null,
+			[Description("Line position noise FloatRange (Line only).")] FloatRange lineNoise = null,
+			[Description("Spawn distribution subType: Circle(Random/Order/ReverseOrder), Line(Random/Order), Model(Random/Vertex/RandomVertex/Face/RandomFace).")] string subType = null,
+			[Description("Model source (Model only): File, ProceduralModel or ExternalModel.")] string modelReference = null,
+			[Description("Model file path (Model only), or empty string to clear.")] string modelPath = null,
+			[Description("External model slot index (Model only).")] int? externalModelIndex = null,
+			[Description("Model coordinate space (Model only): Local or World.")] string coordinate = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
 				var s = EffectNode(id).GenerationLocationValues;
 				var t = type == null ? s.Type.Value : Option<GenerationLocationValues.ParameterType>(type);
+				if (pointLocation != null && t != GenerationLocationValues.ParameterType.Point)
+					throw new McpException("pointLocation requires type=Point.");
+				if ((rotationX != null || rotationY != null) && t != GenerationLocationValues.ParameterType.Sphere)
+					throw new McpException("rotationX and rotationY require type=Sphere.");
+				if (radius != null && t is not (GenerationLocationValues.ParameterType.Sphere or GenerationLocationValues.ParameterType.Circle))
+					throw new McpException("radius requires type=Sphere or type=Circle.");
+				if ((axisDirection != null || angleStart != null || angleEnd != null || angleNoise != null) && t != GenerationLocationValues.ParameterType.Circle)
+					throw new McpException("axisDirection/angleStart/angleEnd/angleNoise require type=Circle.");
+				if (division.HasValue && t is not (GenerationLocationValues.ParameterType.Circle or GenerationLocationValues.ParameterType.Line))
+					throw new McpException("division requires type=Circle or type=Line.");
+				if ((lineStart != null || lineEnd != null || lineNoise != null) && t != GenerationLocationValues.ParameterType.Line)
+					throw new McpException("lineStart/lineEnd/lineNoise require type=Line.");
+				if ((modelReference != null || modelPath != null || externalModelIndex.HasValue || coordinate != null) && t != GenerationLocationValues.ParameterType.Model)
+					throw new McpException("modelReference/modelPath/externalModelIndex/coordinate require type=Model.");
+				if (subType != null && t is not (GenerationLocationValues.ParameterType.Circle or GenerationLocationValues.ParameterType.Line or GenerationLocationValues.ParameterType.Model))
+					throw new McpException("subType requires type=Circle, Line or Model.");
 				if (division.HasValue && division.Value < 1) throw new McpException("division must be >= 1.");
 				if (externalModelIndex.HasValue && (externalModelIndex < 0 || externalModelIndex >= ExternalModelValues.SlotCount))
 					throw new McpException($"externalModelIndex must be between 0 and {ExternalModelValues.SlotCount - 1}.");
@@ -565,15 +688,35 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "set_force_field", OpenWorld = false, UseStructuredContent = true)]
-		[Description("Configure one LocalForceField slot (1–4). Types: None, Force, Wind, Vortex, Turbulence, Drag, Gravity, AttractiveForce. Falloff types: None, Sphere, Tube, Cone.")]
-		public Task<ForceFieldInfo> SetForceField(string id, int slot, CancellationToken cancellationToken,
-			string type = null, float? power = null, float[] position = null, float[] rotation = null,
-			bool? gravitation = null, string vortexType = null, string turbulenceType = null,
-			int? seed = null, float? fieldScale = null, int? octave = null,
-			float[] gravity = null, float? attractiveControl = null, float? attractiveMinRange = null, float? attractiveMaxRange = null,
-			string falloffType = null, float? falloffPower = null, float? falloffMinDistance = null, float? falloffMaxDistance = null,
-			float? tubeRadiusPower = null, float? tubeMinRadius = null, float? tubeMaxRadius = null,
-			float? coneAnglePower = null, float? coneMinAngle = null, float? coneMaxAngle = null)
+		[Description("Configure one LocalForceField slot (1–4) and optional falloff in one undo step.")]
+		public Task<ForceFieldInfo> SetForceField(
+			[Description("Target node ID from list_nodes.")] string id,
+			[Description("Force field slot integer 1–4.")] int slot,
+			CancellationToken cancellationToken,
+			[Description("Field type: None, Force, Wind, Vortex, Turbulence, Drag, Gravity or AttractiveForce.")] string type = null,
+			[Description("Force strength.")] float? power = null,
+			[Description("Field position [x,y,z].")] float[] position = null,
+			[Description("Field rotation [x,y,z] degrees.")] float[] rotation = null,
+			[Description("Inverse-square falloff (Force only).")] bool? gravitation = null,
+			[Description("Vortex mode (Vortex only): ConstantAngle or ConstantSpeed.")] string vortexType = null,
+			[Description("Turbulence mode (Turbulence only): Simple or Complicated.")] string turbulenceType = null,
+			[Description("Turbulence noise seed >= 0 (Turbulence only).")] int? seed = null,
+			[Description("Turbulence field scale >= 0 (Turbulence only).")] float? fieldScale = null,
+			[Description("Turbulence octaves 1–10 (Turbulence only).")] int? octave = null,
+			[Description("Gravity vector [x,y,z] (Gravity only).")] float[] gravity = null,
+			[Description("Attractive force control (AttractiveForce only).")] float? attractiveControl = null,
+			[Description("Attractive force min range in [0, 1000] <= maxRange (AttractiveForce only).")] float? attractiveMinRange = null,
+			[Description("Attractive force max range in [0, 1000] >= minRange (AttractiveForce only).")] float? attractiveMaxRange = null,
+			[Description("Falloff shape: None, Sphere, Tube or Cone.")] string falloffType = null,
+			[Description("Falloff exponent (falloffType != None).")] float? falloffPower = null,
+			[Description("Falloff min distance >= 0 <= maxDistance.")] float? falloffMinDistance = null,
+			[Description("Falloff max distance >= 0 >= minDistance.")] float? falloffMaxDistance = null,
+			[Description("Tube radial falloff power (falloffType=Tube).")] float? tubeRadiusPower = null,
+			[Description("Tube min radius >= 0 <= tubeMaxRadius (falloffType=Tube).")] float? tubeMinRadius = null,
+			[Description("Tube max radius >= 0 >= tubeMinRadius (falloffType=Tube).")] float? tubeMaxRadius = null,
+			[Description("Cone angular falloff power (falloffType=Cone).")] float? coneAnglePower = null,
+			[Description("Cone min angle >= 0 <= coneMaxAngle (falloffType=Cone).")] float? coneMinAngle = null,
+			[Description("Cone max angle >= 0 >= coneMinAngle (falloffType=Cone).")] float? coneMaxAngle = null)
 		{
 			return editor.InvokeAsync(() =>
 			{
@@ -581,6 +724,20 @@ namespace Effekseer.Mcp
 				var ff = ForceFieldSlot(node, slot);
 				var t = type == null ? ff.Type.Value : Option<LocalForceFieldType>(type);
 				var foType = falloffType == null ? ff.Falloff.Type.Value : Option<ForceFieldFalloffType>(falloffType);
+				if (gravitation.HasValue && t != LocalForceFieldType.Force) throw new McpException("gravitation requires type=Force.");
+				if (vortexType != null && t != LocalForceFieldType.Vortex) throw new McpException("vortexType requires type=Vortex.");
+				if ((turbulenceType != null || seed.HasValue || fieldScale.HasValue || octave.HasValue) && t != LocalForceFieldType.Turbulence)
+					throw new McpException("turbulenceType/seed/fieldScale/octave require type=Turbulence.");
+				if (gravity != null && t != LocalForceFieldType.Gravity) throw new McpException("gravity requires type=Gravity.");
+				if ((attractiveControl.HasValue || attractiveMinRange.HasValue || attractiveMaxRange.HasValue) && t != LocalForceFieldType.AttractiveForce)
+					throw new McpException("attractiveControl/MinRange/MaxRange require type=AttractiveForce.");
+				if ((falloffPower.HasValue || falloffMinDistance.HasValue || falloffMaxDistance.HasValue) && foType == ForceFieldFalloffType.None)
+					throw new McpException("falloffPower/MinDistance/MaxDistance require falloffType != None.");
+				if ((tubeRadiusPower.HasValue || tubeMinRadius.HasValue || tubeMaxRadius.HasValue) && foType != ForceFieldFalloffType.Tube)
+					throw new McpException("tubeRadiusPower/MinRadius/MaxRadius require falloffType=Tube.");
+				if ((coneAnglePower.HasValue || coneMinAngle.HasValue || coneMaxAngle.HasValue) && foType != ForceFieldFalloffType.Cone)
+					throw new McpException("coneAnglePower/MinAngle/MaxAngle require falloffType=Cone.");
+
 				if (power.HasValue && !float.IsFinite(power.Value)) throw new McpException("power must be finite.");
 				if (seed.HasValue && seed.Value < 0) throw new McpException("seed must be >= 0.");
 				if (fieldScale.HasValue && (!float.IsFinite(fieldScale.Value) || fieldScale.Value < 0)) throw new McpException("fieldScale must be >= 0.");
@@ -590,19 +747,36 @@ namespace Effekseer.Mcp
 					throw new McpException("attractiveMinRange must be in [0,1000].");
 				if (attractiveMaxRange.HasValue && (!float.IsFinite(attractiveMaxRange.Value) || attractiveMaxRange < 0 || attractiveMaxRange > 1000))
 					throw new McpException("attractiveMaxRange must be in [0,1000].");
+				if ((attractiveMinRange.HasValue || attractiveMaxRange.HasValue) &&
+					(attractiveMinRange ?? ff.AttractiveForce.MinRange.Value) > (attractiveMaxRange ?? ff.AttractiveForce.MaxRange.Value))
+					throw new McpException("attractiveMinRange must be <= attractiveMaxRange.");
+
 				static void CheckFinite(float? val, string name)
 				{
 					if (val.HasValue && !float.IsFinite(val.Value)) throw new McpException($"{name} must be finite.");
 				}
+				static void CheckNonNeg(float? val, string name)
+				{
+					if (val.HasValue && (!float.IsFinite(val.Value) || val.Value < 0)) throw new McpException($"{name} must be nonnegative and finite.");
+				}
 				CheckFinite(falloffPower, "falloffPower");
-				CheckFinite(falloffMinDistance, "falloffMinDistance");
-				CheckFinite(falloffMaxDistance, "falloffMaxDistance");
+				CheckNonNeg(falloffMinDistance, "falloffMinDistance");
+				CheckNonNeg(falloffMaxDistance, "falloffMaxDistance");
+				if ((falloffMinDistance.HasValue || falloffMaxDistance.HasValue) &&
+					(falloffMinDistance ?? ff.Falloff.MinDistance.Value) > (falloffMaxDistance ?? ff.Falloff.MaxDistance.Value))
+					throw new McpException("falloffMinDistance must be <= falloffMaxDistance.");
 				CheckFinite(tubeRadiusPower, "tubeRadiusPower");
-				CheckFinite(tubeMinRadius, "tubeMinRadius");
-				CheckFinite(tubeMaxRadius, "tubeMaxRadius");
+				CheckNonNeg(tubeMinRadius, "tubeMinRadius");
+				CheckNonNeg(tubeMaxRadius, "tubeMaxRadius");
+				if ((tubeMinRadius.HasValue || tubeMaxRadius.HasValue) &&
+					(tubeMinRadius ?? ff.Falloff.Tube.MinRadius.Value) > (tubeMaxRadius ?? ff.Falloff.Tube.MaxRadius.Value))
+					throw new McpException("tubeMinRadius must be <= tubeMaxRadius.");
 				CheckFinite(coneAnglePower, "coneAnglePower");
-				CheckFinite(coneMinAngle, "coneMinAngle");
-				CheckFinite(coneMaxAngle, "coneMaxAngle");
+				CheckNonNeg(coneMinAngle, "coneMinAngle");
+				CheckNonNeg(coneMaxAngle, "coneMaxAngle");
+				if ((coneMinAngle.HasValue || coneMaxAngle.HasValue) &&
+					(coneMinAngle ?? ff.Falloff.Cone.MinAngle.Value) > (coneMaxAngle ?? ff.Falloff.Cone.MaxAngle.Value))
+					throw new McpException("coneMinAngle must be <= coneMaxAngle.");
 
 				Edit(() =>
 				{

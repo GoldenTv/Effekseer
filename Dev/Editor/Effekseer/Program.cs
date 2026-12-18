@@ -199,21 +199,26 @@ namespace Effekseer
 
 			if (gui)
 			{
-				using var server = enableMcp ? new Mcp.EditorServer(mcpPort) : null;
-				if (server != null)
+				try
 				{
-					try
+					if (enableMcp)
 					{
-						server.Start();
-						app.McpServer = server;
+						if (!Mcp.McpController.Start(mcpPort))
+						{
+							swig.GUIManager.show(Mcp.McpController.LastError, "MCP startup failed", swig.DialogStyle.Warning, swig.DialogButtons.OK);
+						}
 					}
-					catch (IOException e)
+					else if (Mcp.McpController.AutoStart)
 					{
-						swig.GUIManager.show(e.Message, "MCP startup failed", swig.DialogStyle.Warning, swig.DialogButtons.OK);
+						Mcp.McpController.Start();
 					}
-				}
 
-				app.Run();
+					app.Run();
+				}
+				finally
+				{
+					Mcp.McpController.Shutdown();
+				}
 			}
 
 			Core.Dispose();

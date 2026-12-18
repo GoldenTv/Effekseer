@@ -93,6 +93,8 @@ namespace Effekseer.Mcp
 				if (openEffect != null)
 				{
 					EnsureCanReplaceDocument(discardChanges);
+					if (effectPaths.Length == 0)
+						throw new McpException("Package contains no effect files to open.");
 					if (int.TryParse(openEffect, out var index))
 					{
 						if (index < 0 || index >= effectPaths.Length)
@@ -167,6 +169,7 @@ namespace Effekseer.Mcp
 			{
 				var temporary = Path.Combine(work, Path.GetFileNameWithoutExtension(path) + Path.GetExtension(path).ToLowerInvariant());
 				generate(temporary);
+				if (!File.Exists(temporary)) throw new McpException("The exporter did not produce an output file.");
 				var length = new FileInfo(temporary).Length;
 				if (length == 0) throw new McpException("The exporter produced an empty file.");
 				var previous = Path.Combine(work, "original.buffer");
