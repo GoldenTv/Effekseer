@@ -166,6 +166,105 @@ namespace Effekseer.GUI
 			return null;
 		}
 
+		public void EnsureEffectLoaded()
+		{
+			if (!IsChanged && !IsRequiredToReload && CurrentEffect != null) return;
+			bool reloadResources = IsRequiredToReload;
+			if (IsPlaying || IsPaused)
+			{
+				Reload(reloadResources);
+			}
+			else
+			{
+				if (reloadResources) effectFactory.ReloadAllResources();
+				LoadEffectFunc();
+			}
+			IsChanged = false;
+			IsRequiredToReload = false;
+		}
+
+		public swig.EffectRecorder CreateOffscreenRecorder(string path, swig.RecordingParameter recordingParameter, int width, int height)
+		{
+			EnsureEffectLoaded();
+
+			var dir = System.IO.Path.GetDirectoryName(path);
+			var fileWExt = System.IO.Path.GetFileNameWithoutExtension(path);
+			var ext = System.IO.Path.GetExtension(path);
+
+			recordingParameter.SetPath(dir + "/" + fileWExt);
+			recordingParameter.SetExt(ext);
+
+			var origSize = ViewPointController.GetScreenSize();
+			try
+			{
+				ViewPointController.SetScreenSize(width, height);
+				ViewPointController.Update();
+				var param = EffectRenderer.GetParameter();
+				param.CameraMatrix = ViewPointController.GetCameraMatrix();
+				param.ProjectionMatrix = ViewPointController.GetProjectionMatrix();
+				param.IsGroundShown = Core.Environment.Ground.IsShown.Value;
+				param.GroundHeight = Core.Environment.Ground.Height.Value;
+				param.GroundExtent = Core.Environment.Ground.Extent.Value;
+				param.IsGroundCollisionEnabled = Core.Environment.Ground.IsCollisionEnabled.Value;
+				param.BackgroundColor = new swig.Color
+				{
+					R = (byte)Core.Environment.Background.BackgroundColor.R,
+					G = (byte)Core.Environment.Background.BackgroundColor.G,
+					B = (byte)Core.Environment.Background.BackgroundColor.B,
+					A = 255,
+				};
+				param.LightDirection = new swig.Vector3F
+				{
+					X = Core.Environment.Lighting.LightDirection.X,
+					Y = Core.Environment.Lighting.LightDirection.Y,
+					Z = Core.Environment.Lighting.LightDirection.Z,
+				};
+				param.LightColor = new swig.Color
+				{
+					R = (byte)Core.Environment.Lighting.LightColor.R,
+					G = (byte)Core.Environment.Lighting.LightColor.G,
+					B = (byte)Core.Environment.Lighting.LightColor.B,
+					A = (byte)Core.Environment.Lighting.LightColor.A,
+				};
+				param.LightAmbientColor = new swig.Color
+				{
+					R = (byte)Core.Environment.Lighting.LightAmbientColor.R,
+					G = (byte)Core.Environment.Lighting.LightAmbientColor.G,
+					B = (byte)Core.Environment.Lighting.LightAmbientColor.B,
+					A = (byte)Core.Environment.Lighting.LightAmbientColor.A,
+				};
+				param.Distortion = (swig.DistortionType)(int)Core.Option.DistortionType.Value;
+				param.RenderingMethod = (swig.RenderingMethodType)(int)Core.Option.RenderingMode.Value;
+
+				var size = new swig.Vector2I(width, height);
+				var recorder = new swig.EffectRecorder();
+				if (recorder.Begin(
+						EffectRenderer.GetSquareMaxCount(),
+						param,
+						size,
+						hardwareDevice.GraphicsDevice,
+						effectSetting,
+						recordingParameter,
+						size,
+						EffectRenderer.GetIsSRGBMode(),
+						EffectRenderer.GetBehavior(),
+						EffectRenderer.GetExternalModels(),
+						EffectRenderer.GetPostEffectParameter(),
+						EffectRenderer.GetEffect()))
+				{
+					return recorder;
+				}
+
+				recorder.Dispose();
+				return null;
+			}
+			finally
+			{
+				ViewPointController.SetScreenSize(origSize.X, origSize.Y);
+				ViewPointController.Update();
+			}
+		}
+
 		public swig.EffectRecorder RecordSprite(string path, swig.RecordingParameter recordingParameter)
 		{
 			var dir = System.IO.Path.GetDirectoryName(path);

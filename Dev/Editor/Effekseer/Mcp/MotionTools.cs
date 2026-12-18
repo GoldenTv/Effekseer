@@ -34,7 +34,7 @@ namespace Effekseer.Mcp
 		public sealed record SpawnInfo(string Type, bool EffectsRotation, Vec3Range PointLocation, FloatRange Radius,
 			FloatRange RotationX, FloatRange RotationY, string AxisDirection, int? Division, FloatRange AngleStart,
 			FloatRange AngleEnd, FloatRange AngleNoise, Vec3Range LineStart, Vec3Range LineEnd, FloatRange LineNoise,
-			string SubType, string ModelReference, string ModelPath, int? ExternalModelIndex, string Coordinate);
+			string SubType, string ModelReference, string ModelPath, int? ProceduralModelIndex, int? ExternalModelIndex, string Coordinate);
 
 		public sealed record FalloffInfo(string Type, float Power, float MinDistance, float MaxDistance,
 			float? TubeRadiusPower, float? TubeMinRadius, float? TubeMaxRadius,
@@ -231,23 +231,24 @@ namespace Effekseer.Mcp
 		static SpawnInfo ReadSpawn(GenerationLocationValues s) => s.Type.Value switch
 		{
 			GenerationLocationValues.ParameterType.Point => new SpawnInfo("Point", s.EffectsRotation.Value, ReadVec3Range(s.Point.Location),
-				null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null),
+				null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null),
 			GenerationLocationValues.ParameterType.Sphere => new SpawnInfo("Sphere", s.EffectsRotation.Value, null,
 				ReadFloatRange(s.Sphere.Radius), ReadFloatRange(s.Sphere.RotationX), ReadFloatRange(s.Sphere.RotationY),
-				null, null, null, null, null, null, null, null, null, null, null, null, null),
+				null, null, null, null, null, null, null, null, null, null, null, null, null, null),
 			GenerationLocationValues.ParameterType.Circle => new SpawnInfo("Circle", s.EffectsRotation.Value, null,
 				ReadFloatRange(s.Circle.Radius), null, null, s.Circle.AxisDirection.Value.ToString(), s.Circle.Division.Value,
 				ReadFloatRange(s.Circle.AngleStart), ReadFloatRange(s.Circle.AngleEnd), ReadFloatRange(s.Circle.AngleNoize),
-				null, null, null, s.Circle.Type.Value.ToString(), null, null, null, null),
+				null, null, null, s.Circle.Type.Value.ToString(), null, null, null, null, null),
 			GenerationLocationValues.ParameterType.Line => new SpawnInfo("Line", s.EffectsRotation.Value, null,
 				null, null, null, null, s.Line.Division.Value, null, null, null,
 				ReadVec3Range(s.Line.PositionStart), ReadVec3Range(s.Line.PositionEnd), ReadFloatRange(s.Line.PositionNoize),
-				s.Line.Type.Value.ToString(), null, null, null, null),
+				s.Line.Type.Value.ToString(), null, null, null, null, null),
 			GenerationLocationValues.ParameterType.Model => new SpawnInfo("Model", s.EffectsRotation.Value, null,
 				null, null, null, null, null, null, null, null, null, null, null, s.Model.Type.Value.ToString(),
-				s.Model.ModelReference.Value.ToString(), s.Model.Model.RelativePath, s.Model.ExternalModelIndex.Value,
-				s.Model.Coordinate.Value.ToString()),
-			_ => new SpawnInfo(s.Type.Value.ToString(), s.EffectsRotation.Value, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null),
+				s.Model.ModelReference.Value.ToString(), s.Model.Model.RelativePath,
+				s.Model.ModelReference.Value == ModelReferenceType.ProceduralModel ? s.Model.Reference.Index : null,
+				s.Model.ExternalModelIndex.Value, s.Model.Coordinate.Value.ToString()),
+			_ => new SpawnInfo(s.Type.Value.ToString(), s.EffectsRotation.Value, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null),
 		};
 
 		static LocalForceField ForceFieldSlot(Node node, int slot) => slot switch
@@ -607,6 +608,7 @@ namespace Effekseer.Mcp
 			[Description("Spawn distribution subType: Circle(Random/Order/ReverseOrder), Line(Random/Order), Model(Random/Vertex/RandomVertex/Face/RandomFace).")] string subType = null,
 			[Description("Model source (Model only): File, ProceduralModel or ExternalModel.")] string modelReference = null,
 			[Description("Model file path (Model only), or empty string to clear.")] string modelPath = null,
+			[Description("Procedural model index from get_procedural_models (Model only).")] int? proceduralModelIndex = null,
 			[Description("External model slot index (Model only).")] int? externalModelIndex = null,
 			[Description("Model coordinate space (Model only): Local or World.")] string coordinate = null)
 		{
@@ -626,11 +628,13 @@ namespace Effekseer.Mcp
 					throw new McpException("division requires type=Circle or type=Line.");
 				if ((lineStart != null || lineEnd != null || lineNoise != null) && t != GenerationLocationValues.ParameterType.Line)
 					throw new McpException("lineStart/lineEnd/lineNoise require type=Line.");
-				if ((modelReference != null || modelPath != null || externalModelIndex.HasValue || coordinate != null) && t != GenerationLocationValues.ParameterType.Model)
-					throw new McpException("modelReference/modelPath/externalModelIndex/coordinate require type=Model.");
+				if ((modelReference != null || modelPath != null || proceduralModelIndex.HasValue || externalModelIndex.HasValue || coordinate != null) && t != GenerationLocationValues.ParameterType.Model)
+					throw new McpException("modelReference/modelPath/proceduralModelIndex/externalModelIndex/coordinate require type=Model.");
 				if (subType != null && t is not (GenerationLocationValues.ParameterType.Circle or GenerationLocationValues.ParameterType.Line or GenerationLocationValues.ParameterType.Model))
 					throw new McpException("subType requires type=Circle, Line or Model.");
 				if (division.HasValue && division.Value < 1) throw new McpException("division must be >= 1.");
+				if (proceduralModelIndex.HasValue && (proceduralModelIndex < 0 || proceduralModelIndex >= Core.ProceduralModel.ProceduralModels.Values.Count))
+					throw new McpException("proceduralModelIndex is out of range. Inspect get_procedural_models.");
 				if (externalModelIndex.HasValue && (externalModelIndex < 0 || externalModelIndex >= ExternalModelValues.SlotCount))
 					throw new McpException($"externalModelIndex must be between 0 and {ExternalModelValues.SlotCount - 1}.");
 				string resolvedModel = null;
@@ -676,7 +680,9 @@ namespace Effekseer.Mcp
 							break;
 						case GenerationLocationValues.ParameterType.Model:
 							if (modelReference != null) s.Model.ModelReference.Value = Option<ModelReferenceType>(modelReference);
+							else if (proceduralModelIndex.HasValue) s.Model.ModelReference.Value = ModelReferenceType.ProceduralModel;
 							if (resolvedModel != null) s.Model.Model.SetAbsolutePath(resolvedModel);
+							if (proceduralModelIndex.HasValue) s.Model.Reference.SetValueWithIndex(proceduralModelIndex.Value);
 							if (externalModelIndex.HasValue) s.Model.ExternalModelIndex.Value = externalModelIndex.Value;
 							if (coordinate != null) s.Model.Coordinate.Value = Option<GenerationLocationValues.ModelCoordinateType>(coordinate);
 							if (subType != null) s.Model.Type.Value = Option<GenerationLocationValues.ModelType>(subType);

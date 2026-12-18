@@ -1,0 +1,242 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Effekseer.Data;
+using Effekseer.GUI;
+using ModelContextProtocol;
+using ModelContextProtocol.Server;
+
+namespace Effekseer.Mcp
+{
+	internal sealed partial class EditorTools
+	{
+		public sealed record MediaExportResult(string Format, string[] Outputs, int FrameCount, int Width, int Height, long TotalBytes);
+		public sealed record AssetRef(string NodeId, string NodeName, string Kind, string Slot, string RelativePath,
+			string AbsolutePath, bool Exists, int? Width, int? Height);
+		public sealed record AssetDiagnostics(string EffectPath, AssetRef[] References, string[] NearbyFiles, string[] Warnings);
+
+		[McpServerTool(Name = "export_media", Destructive = true, OpenWorld = false, UseStructuredContent = true)]
+		[Description("Render the active effect offscreen to a PNG sprite sheet, PNG image sequence, GIF, AVI or MP4 (H264 on Windows) using the current camera and environment. Independent of viewport pane size.")]
+		public Task<MediaExportResult> ExportMedia(
+			[Description("Output file path (.png for spritesheet/sequence, .gif, .avi or .mp4).")] string path,
+			CancellationToken cancellationToken,
+			[Description("Export format: spritesheet, sequence, gif, avi or mp4.")] string format = "spritesheet",
+			[Description("Frame width in [16, 4096] (default 256).")] int width = 256,
+			[Description("Frame height in [16, 4096] (default 256).")] int height = 256,
+			[Description("First recorded frame >= 0 (default 1).")] int startFrame = 1,
+			[Description("Last recorded frame >= startFrame (default active endFrame).")] int? endFrame = null,
+			[Description("Step between captured frames >= 1 (default 1).")] int frequency = 1,
+			[Description("Columns per row for spritesheet >= 1 (default 4).")] int horizontalCount = 4,
+			[Description("Transparency mode: None, Original, Generate or Generate2.")] string transparent = "None",
+			[Description("Output resolution multiplier in [1, 4] (default 1).")] int scale = 1,
+			[Description("Overwrite existing output files.")] bool overwrite = false)
+		{
+			return editor.InvokeAsync(() =>
+			{
+				var fmt = (format ?? "spritesheet").ToLowerInvariant();
+				string expectedExt;
+				swig.RecordingModeType mode;
+				switch (fmt)
+				{
+					case "spritesheet": expectedExt = ".png"; mode = swig.RecordingModeType.SpriteSheet; break;
+					case "sequence": expectedExt = ".png"; mode = swig.RecordingModeType.Sprite; break;
+					case "gif": expectedExt = ".gif"; mode = swig.RecordingModeType.Gif; break;
+					case "avi": expectedExt = ".avi"; mode = swig.RecordingModeType.Avi; break;
+					case "mp4":
+					case "h264":
+						if (!OperatingSystem.IsWindows()) throw new McpException("mp4/h264 recording is only supported on Windows.");
+						expectedExt = ".mp4"; mode = swig.RecordingModeType.H264;
+						break;
+					default:
+						throw new McpException("format must be spritesheet, sequence, gif, avi or mp4.");
+				}
+
+				var transp = Option<swig.TransparenceType>(transparent);
+				if (width < 16 || width > 4096 || height < 16 || height > 4096)
+					throw new McpException("width and height must be in [16, 4096].");
+				if (scale < 1 || scale > 4) throw new McpException("scale must be in [1, 4].");
+				if (width * scale > 8192 || height * scale > 8192)
+					throw new McpException("width*scale and height*scale must be <= 8192.");
+				if (frequency < 1) throw new McpException("frequency must be >= 1.");
+				if (horizontalCount < 1) throw new McpException("horizontalCount must be >= 1.");
+
+				var end = endFrame ?? Core.EndFrame;
+				if (startFrame < 0 || end < startFrame)
+					throw new McpException("Require 0 <= startFrame <= endFrame.");
+				var count = (end - startFrame) / frequency + 1;
+				if (count > 600) throw new McpException("At most 600 frames can be exported in one call.");
+
+				var destination = ResolvePath(path, expectedExt);
+				var directory = Path.GetDirectoryName(destination);
+				if (!Directory.Exists(directory)) throw new McpException("Choose an existing output directory.");
+
+				var baseName = Path.GetFileNameWithoutExtension(destination);
+				var expectedFiles = new List<string>();
+				if (mode == swig.RecordingModeType.Sprite)
+				{
+					for (int i = 0; i < count; i++)
+					{
+						expectedFiles.Add(Path.Combine(directory, $"{baseName}.{i}{expectedExt}"));
+						if (transp == swig.TransparenceType.Generate2)
+							expectedFiles.Add(Path.Combine(directory, $"{baseName}_add.{i}{expectedExt}"));
+					}
+				}
+				else
+				{
+					expectedFiles.Add(destination);
+					if (transp == swig.TransparenceType.Generate2)
+						expectedFiles.Add(Path.Combine(directory, $"{baseName}_add{expectedExt}"));
+				}
+
+				foreach (var f in expectedFiles) CheckDestination(f, overwrite);
+
+				var viewer = Manager.Viewer ?? throw new McpException("The preview viewer is not ready.");
+				var prevDir = Directory.GetCurrentDirectory();
+				try
+				{
+					Directory.SetCurrentDirectory(Application.StartDirectory);
+					var recParam = new swig.RecordingParameter
+					{
+						RecordingMode = mode,
+						Count = count,
+						HorizontalCount = horizontalCount,
+						Freq = frequency,
+						OffsetFrame = startFrame,
+						Transparence = transp,
+						Scale = scale,
+					};
+
+					using var recorder = viewer.CreateOffscreenRecorder(destination, recParam, width, height)
+						?? throw new McpException("Failed to start media recorder.");
+					try
+					{
+						while (!recorder.IsCompleted()) recorder.Step(4);
+					}
+					finally
+					{
+						recorder.End();
+					}
+				}
+				finally
+				{
+					Directory.SetCurrentDirectory(prevDir);
+				}
+
+				var created = expectedFiles.Where(File.Exists).ToArray();
+				if (created.Length == 0) throw new McpException("Media export produced no files.");
+				long totalBytes = created.Sum(f => new FileInfo(f).Length);
+				return new MediaExportResult(fmt, created, count, width * scale, height * scale, totalBytes);
+			}, cancellationToken, timeoutSeconds: 60);
+		}
+
+		[McpServerTool(Name = "inspect_assets", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
+		[Description("Inspect all textures, models, curves, materials and sounds referenced by the active effect, list nearby asset files, and report health warnings (missing files, zero-size UVScroll, etc.).")]
+		public Task<AssetDiagnostics> InspectAssets(CancellationToken cancellationToken)
+		{
+			return editor.InvokeAsync(() =>
+			{
+				var refs = new List<AssetRef>();
+				var warnings = new List<string>();
+				var seenNodes = 0;
+
+				void AddRef(string nodeId, string nodeName, string kind, string slot, Data.Value.Path path, bool checkImageSize = false)
+				{
+					if (path == null) return;
+					var rel = path.RelativePath ?? string.Empty;
+					var abs = path.AbsolutePath ?? string.Empty;
+					if (string.IsNullOrEmpty(rel) && string.IsNullOrEmpty(abs)) return;
+					bool exists = !string.IsNullOrEmpty(abs) && File.Exists(abs);
+					int? w = null, h = null;
+					if (exists && checkImageSize)
+					{
+						var ti = new Utils.TextureInformation();
+						if (ti.Load(abs) && ti.Width > 0 && ti.Height > 0) { w = ti.Width; h = ti.Height; }
+						else warnings.Add($"{nodeName} ({slot}): texture could not be decoded ({abs}).");
+					}
+					else if (!exists)
+					{
+						warnings.Add($"{nodeName} ({slot}): missing {kind} file '{rel}'.");
+					}
+					refs.Add(new AssetRef(nodeId, nodeName, kind, slot, rel, abs, exists, w, h));
+				}
+
+				foreach (var (nodeBase, _) in Walk(Core.Root))
+				{
+					if (nodeBase is not Node node) continue;
+					seenNodes++;
+					var nid = Id(node);
+					var nname = node.Name.Value;
+
+					foreach (var tex in Textures(node))
+						AddRef(nid, nname, "Texture", tex.Name, tex.Path, checkImageSize: true);
+
+					if (node.RendererCommonValues.Material.Value == RendererCommonValues.MaterialType.File)
+						AddRef(nid, nname, "Material", "material", node.RendererCommonValues.MaterialFile.Path);
+
+					if (node.DrawingValues.Type.Value == RendererValues.ParamaterType.Model &&
+						node.DrawingValues.Model.ModelReference.Value == ModelReferenceType.File)
+					{
+						AddRef(nid, nname, "Model", "renderer.model", node.DrawingValues.Model.Model);
+						if (string.IsNullOrEmpty(node.DrawingValues.Model.Model.AbsolutePath))
+							warnings.Add($"{nname}: Model renderer uses ModelReference=File with no model path.");
+					}
+					else if (node.DrawingValues.Type.Value == RendererValues.ParamaterType.Model &&
+						node.DrawingValues.Model.ModelReference.Value == ModelReferenceType.ProceduralModel &&
+						node.DrawingValues.Model.Reference.Index < 0)
+					{
+						warnings.Add($"{nname}: Model renderer uses ProceduralModel with no model bound.");
+					}
+
+					if (node.LocationValues.Type.Value == LocationValues.ParamaterType.NurbsCurve)
+						AddRef(nid, nname, "Curve", "location.nurbsCurve", node.LocationValues.NurbsCurve.FilePath);
+
+					if (node.GenerationLocationValues.Type.Value == GenerationLocationValues.ParameterType.Model &&
+						node.GenerationLocationValues.Model.ModelReference.Value == ModelReferenceType.File)
+						AddRef(nid, nname, "Model", "spawn.model", node.GenerationLocationValues.Model.Model);
+
+					if (node.SoundValues.Type.Value == SoundValues.ParamaterType.Use)
+						AddRef(nid, nname, "Sound", "sound", node.SoundValues.Sound.Wave);
+
+					foreach (var uv in UvTargets(node))
+					{
+						if (uv.Mode.Value == RendererCommonValues.UVType.Scroll &&
+							uv.Scroll.Size.X.Min == 0f && uv.Scroll.Size.X.Max == 0f &&
+							uv.Scroll.Size.Y.Min == 0f && uv.Scroll.Size.Y.Max == 0f)
+						{
+							warnings.Add($"{nname} (uv.{uv.Slot}): UVScroll has zero scrollSize [0,0]; set scrollSize to texture pixel dimensions.");
+						}
+					}
+				}
+
+				if (seenNodes == 0) warnings.Add("Effect has no child nodes under Root.");
+				AddRef(null, "Environment", "Texture", "environment.backgroundImage", Core.Environment.Background.BackgroundImage, checkImageSize: true);
+
+				var effectPath = Core.Root.GetFullPath() ?? string.Empty;
+				var nearby = new List<string>();
+				if (!string.IsNullOrEmpty(effectPath))
+				{
+					var dir = Path.GetDirectoryName(effectPath);
+					if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+					{
+						var assetExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+							{ ".png", ".dds", ".tga", ".efkmat", ".efkmodel", ".fbx", ".glb", ".gltf", ".obj", ".mqo", ".efkcurve", ".wav" };
+						foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+						{
+							if (assetExts.Contains(Path.GetExtension(f)))
+							{
+								nearby.Add(Path.GetRelativePath(dir, f).Replace('\\', '/'));
+								if (nearby.Count >= 100) break;
+							}
+						}
+					}
+				}
+
+				return new AssetDiagnostics(effectPath, refs.ToArray(), nearby.ToArray(), warnings.ToArray());
+			}, cancellationToken);
+		}
+	}
+}

@@ -32,7 +32,7 @@ namespace Effekseer.Mcp
 			int[] LightColor, int[] LightAmbientColor, bool GroundShown, bool GroundCollision, float GroundHeight,
 			int GroundExtent, BloomInfo Bloom, TonemapInfo Tonemap, GridInfo Grid);
 		public sealed record Capabilities(string Version, int Port, string FileName, bool IsChanged, string RootId,
-			string SelectedId, Timeline Timeline, History History, string[] Tools);
+			string SelectedId, int ViewportWidth, int ViewportHeight, Timeline Timeline, History History, string[] Tools);
 
 		static string FileName => Path.GetFileName(Core.Root.GetFullPath()) ?? string.Empty;
 		static History CurrentHistory => new History(CommandManager.UndoCount, CommandManager.RedoCount);
@@ -80,13 +80,63 @@ namespace Effekseer.Mcp
 			return Manager.CaptureViewport();
 		}
 
+		static byte[] CaptureOffscreenFramePng(int frame, int width, int height)
+		{
+			if (width < 16 || width > 4096 || height < 16 || height > 4096)
+				throw new McpException("width and height must be between 16 and 4096.");
+			var viewer = Manager.Viewer ?? throw new McpException("The preview viewer is not ready.");
+			var workDir = Path.Combine(Path.GetTempPath(), "effekseer-mcp-cap-" + Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(workDir);
+			try
+			{
+				var outPath = Path.Combine(workDir, "frame.png");
+				var recParam = new swig.RecordingParameter
+				{
+					RecordingMode = swig.RecordingModeType.SpriteSheet,
+					Count = 1,
+					HorizontalCount = 1,
+					Freq = 1,
+					OffsetFrame = frame,
+					Transparence = swig.TransparenceType.None,
+					Scale = 1,
+				};
+				var prevDir = Directory.GetCurrentDirectory();
+				try
+				{
+					Directory.SetCurrentDirectory(Application.StartDirectory);
+					using var recorder = viewer.CreateOffscreenRecorder(outPath, recParam, width, height)
+						?? throw new McpException("Failed to initialize offscreen renderer.");
+					try
+					{
+						while (!recorder.IsCompleted()) recorder.Step(1);
+					}
+					finally
+					{
+						recorder.End();
+					}
+				}
+				finally
+				{
+					Directory.SetCurrentDirectory(prevDir);
+				}
+				if (!File.Exists(outPath)) throw new McpException("Offscreen capture produced no image.");
+				return File.ReadAllBytes(outPath);
+			}
+			finally
+			{
+				try { Directory.Delete(workDir, true); } catch { }
+			}
+		}
+
 		[McpServerTool(Name = "get_capabilities", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
-		[Description("Discover the active effect, session node IDs, playback, undo history and registered tools.")]
+		[Description("Discover the active effect, session node IDs, viewport size, playback, undo history and registered tools.")]
 		public Task<Capabilities> GetCapabilities(McpServer server, CancellationToken cancellationToken)
 		{
 			var tools = server.ServerOptions.ToolCollection.Select(tool => tool.ProtocolTool.Name).Order().ToArray();
 			return editor.InvokeAsync(() => new Capabilities(Core.Version, editor.Port, FileName, Core.IsChanged,
-				Id(Core.Root), Core.SelectedNode == null ? null : Id(Core.SelectedNode), CurrentTimeline(), CurrentHistory, tools), cancellationToken);
+				Id(Core.Root), Core.SelectedNode == null ? null : Id(Core.SelectedNode),
+				Manager.MainViewImage?.GetWidth() ?? 0, Manager.MainViewImage?.GetHeight() ?? 0,
+				CurrentTimeline(), CurrentHistory, tools), cancellationToken);
 		}
 
 		[McpServerTool(Name = "get_undo_stack", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
@@ -159,21 +209,40 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "capture_screenshot", ReadOnly = true, OpenWorld = false)]
-		[Description("Return a PNG of the rendered effect viewport with its current camera. Seek first to capture a specific frame.")]
-		public async Task<CallToolResult> CaptureScreenshot(CancellationToken cancellationToken)
+		[Description("Return a PNG of the rendered effect with its current camera. Pass width and height (e.g. 512x512) for clean offscreen rendering independent of the docked viewport size; omit both to capture the live viewport directly.")]
+		public async Task<CallToolResult> CaptureScreenshot(CancellationToken cancellationToken,
+			[Description("Optional offscreen render width in [16, 4096]. Must be paired with height.")] int? width = null,
+			[Description("Optional offscreen render height in [16, 4096]. Must be paired with width.")] int? height = null)
 		{
+			if (width.HasValue != height.HasValue)
+				throw new McpException("Provide both width and height, or omit both.");
+			if (width.HasValue)
+			{
+				var bytes = await editor.InvokeAsync(() =>
+				{
+					var frame = Math.Clamp((int)MathF.Round(Manager.Viewer.Current), Core.StartFrame, Core.EndFrame);
+					return CaptureOffscreenFramePng(frame, width.Value, height.Value);
+				}, cancellationToken, timeoutSeconds: 30);
+				return new CallToolResult { Content = [ImageContentBlock.FromBytes(bytes, "image/png")] };
+			}
 			var image = await editor.InvokeAsync(CaptureViewportSafe, cancellationToken);
 			return new CallToolResult { Content = [ImageContentBlock.FromBytes(image, "image/png")] };
 		}
 
 		[McpServerTool(Name = "capture_frames", ReadOnly = true, OpenWorld = false)]
-		[Description("Capture PNG viewport screenshots at up to 16 integer frames within the playback range, restoring the previous playback state afterwards.")]
+		[Description("Capture PNG screenshots at up to 16 integer frames within the playback range, restoring the previous playback state afterwards. Pass width and height (e.g. 512x512) for clean offscreen renders unaffected by docked viewport aspect ratio.")]
 		public async Task<CallToolResult> CaptureFrames(
 			[Description("1 to 16 integer frame numbers within [startFrame, endFrame].")] int[] frames,
-			CancellationToken cancellationToken)
+			CancellationToken cancellationToken,
+			[Description("Optional offscreen render width in [16, 4096]. Must be paired with height.")] int? width = null,
+			[Description("Optional offscreen render height in [16, 4096]. Must be paired with width.")] int? height = null)
 		{
 			if (frames == null || frames.Length == 0 || frames.Length > 16)
 				throw new McpException("Provide between 1 and 16 frames.");
+			if (width.HasValue != height.HasValue)
+				throw new McpException("Provide both width and height, or omit both.");
+			if (width.HasValue && (width < 16 || width > 4096 || height < 16 || height > 4096))
+				throw new McpException("width and height must be between 16 and 4096.");
 
 			var previous = await editor.InvokeAsync(() =>
 			{
@@ -186,6 +255,18 @@ namespace Effekseer.Mcp
 			}, cancellationToken);
 
 			var content = new System.Collections.Generic.List<ContentBlock>(frames.Length * 2);
+			if (width.HasValue)
+			{
+				foreach (var frame in frames)
+				{
+					var bytes = await editor.InvokeAsync(() => CaptureOffscreenFramePng(frame, width.Value, height.Value),
+						cancellationToken, trackStats: false, timeoutSeconds: 30);
+					content.Add(new TextContentBlock { Text = $"frame={frame}" });
+					content.Add(ImageContentBlock.FromBytes(bytes, "image/png"));
+				}
+				return new CallToolResult { Content = content };
+			}
+
 			try
 			{
 				foreach (var frame in frames)

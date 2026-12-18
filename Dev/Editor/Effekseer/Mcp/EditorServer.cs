@@ -87,7 +87,7 @@ namespace Effekseer.Mcp
 		}
 
 		internal async Task<T> InvokeAsync<T>(Func<T> action, CancellationToken cancellationToken,
-			[CallerMemberName] string caller = null, bool trackStats = true)
+			[CallerMemberName] string caller = null, bool trackStats = true, int timeoutSeconds = 5)
 		{
 			if (trackStats && !string.IsNullOrEmpty(caller))
 			{
@@ -96,7 +96,7 @@ namespace Effekseer.Mcp
 				Volatile.Write(ref lastRequestTime, DateTime.Now.ToString("HH:mm:ss"));
 			}
 			using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, shutdown.Token);
-			timeout.CancelAfter(TimeSpan.FromSeconds(5));
+			timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
 			var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
 
 			// A timed-out request must never apply an edit after a modal dialog closes.

@@ -29,7 +29,7 @@ namespace Effekseer.Mcp
 			int? SplineDivision, string TrailSmoothing, string TrailTimeSource, string UvTileType, float? TileLength,
 			int? TileEdgeHead, int? TileEdgeTail, float[] TileLoopingArea,
 			float[] TrackSizes,
-			string ModelReference, string ModelPath, int? ExternalModelIndex, string Culling);
+			string ModelReference, string ModelPath, int? ProceduralModelIndex, int? ExternalModelIndex, string Culling);
 
 		public sealed record UvInfo(string Slot, string Mode, float[] FixedStart, float[] FixedSize,
 			float[] AnimStart, float[] AnimSize, int? FrameLength, bool? FrameLengthInfinite, int? FrameCountX, int? FrameCountY,
@@ -115,6 +115,7 @@ namespace Effekseer.Mcp
 				t == Renderer.Track ? [d.Track.TrackSizeFor_Fixed.Value, d.Track.TrackSizeMiddle_Fixed.Value, d.Track.TrackSizeBack_Fixed.Value] : null,
 				t == Renderer.Model ? d.Model.ModelReference.Value.ToString() : null,
 				t == Renderer.Model ? d.Model.Model.RelativePath : null,
+				t == Renderer.Model && d.Model.ModelReference.Value == ModelReferenceType.ProceduralModel ? d.Model.Reference.Index : null,
 				t == Renderer.Model ? d.Model.ExternalModelIndex.Value : null,
 				t == Renderer.Model ? d.Model.Culling.Value.ToString() : null);
 		}
@@ -192,6 +193,7 @@ namespace Effekseer.Mcp
 			[Description("Track back width >= 0.")] float? trackSizeBack = null,
 			[Description("Model source: File, ProceduralModel or ExternalModel.")] string modelReference = null,
 			[Description("Model file path (.efkmodel/.fbx/.mqo/.gltf/.glb/.obj/.geo/.bgeo), or empty string to clear.")] string modelPath = null,
+			[Description("Procedural model index from get_procedural_models (implies modelReference=ProceduralModel unless set).")] int? proceduralModelIndex = null,
 			[Description("External model slot index.")] int? externalModelIndex = null,
 			[Description("Model culling: Front, Back or Double.")] string culling = null)
 		{
@@ -213,6 +215,8 @@ namespace Effekseer.Mcp
 					throw new McpException("startingFade must be in [0,360].");
 				if (endingFade.HasValue && (!float.IsFinite(endingFade.Value) || endingFade < 0 || endingFade > 360))
 					throw new McpException("endingFade must be in [0,360].");
+				if (proceduralModelIndex.HasValue && (proceduralModelIndex < 0 || proceduralModelIndex >= Core.ProceduralModel.ProceduralModels.Values.Count))
+					throw new McpException("proceduralModelIndex is out of range. Inspect get_procedural_models.");
 				if (externalModelIndex.HasValue && (externalModelIndex < 0 || externalModelIndex >= ExternalModelValues.SlotCount))
 					throw new McpException($"externalModelIndex must be between 0 and {ExternalModelValues.SlotCount - 1}.");
 				string resolvedModel = null;
@@ -390,7 +394,9 @@ namespace Effekseer.Mcp
 						case Renderer.Model:
 							var md = d.Model;
 							if (modelReference != null) md.ModelReference.Value = Option<ModelReferenceType>(modelReference);
+							else if (proceduralModelIndex.HasValue) md.ModelReference.Value = ModelReferenceType.ProceduralModel;
 							if (resolvedModel != null) md.Model.SetAbsolutePath(resolvedModel);
+							if (proceduralModelIndex.HasValue) md.Reference.SetValueWithIndex(proceduralModelIndex.Value);
 							if (externalModelIndex.HasValue) md.ExternalModelIndex.Value = externalModelIndex.Value;
 							if (billboard != null) md.Billboard.Value = Option<RendererValues.BillboardType>(billboard);
 							if (culling != null) md.Culling.Value = Option<CullingValues>(culling);
@@ -431,6 +437,15 @@ namespace Effekseer.Mcp
 			t.Slot == "color" ? node.RendererCommonValues.UVTextureReferenceTarget.Value.ToString() : null);
 
 		static UvInfo[] ReadUvs(Node node) => UvTargets(node).Select(t => ReadUv(node, t)).ToArray();
+
+		static float[] TryReadTextureSize(Node node, string slot)
+		{
+			var tex = Textures(node).FirstOrDefault(t => t.Name == slot) ?? Textures(node).FirstOrDefault(t => t.Name == "color");
+			var abs = tex?.Path?.AbsolutePath;
+			if (string.IsNullOrEmpty(abs) || !File.Exists(abs)) return null;
+			var info = new Utils.TextureInformation();
+			return info.Load(abs) && info.Width > 0 && info.Height > 0 ? [info.Width, info.Height] : null;
+		}
 
 		[McpServerTool(Name = "set_uv", OpenWorld = false, UseStructuredContent = true)]
 		[Description("Configure UV settings for a texture slot. Modes: Default, Fixed, Animation, Scroll, FCurve (use set_curve for FCurve keys). " +
@@ -503,7 +518,16 @@ namespace Effekseer.Mcp
 					else if (t == UVType.Scroll)
 					{
 						if (scrollStart != null) ApplyVec2Range(target.Scroll.Start, scrollStart, "scrollStart");
-						if (scrollSize != null) ApplyVec2Range(target.Scroll.Size, scrollSize, "scrollSize");
+						if (scrollSize != null)
+						{
+							ApplyVec2Range(target.Scroll.Size, scrollSize, "scrollSize");
+						}
+						else if (target.Scroll.Size.X.Min == 0f && target.Scroll.Size.X.Max == 0f &&
+							target.Scroll.Size.Y.Min == 0f && target.Scroll.Size.Y.Max == 0f)
+						{
+							var autoSize = TryReadTextureSize(node, target.Slot);
+							if (autoSize != null) ApplyVec2Range(target.Scroll.Size, new Vec2Range(autoSize), "scrollSize");
+						}
 						if (scrollSpeed != null) ApplyVec2Range(target.Scroll.Speed, scrollSpeed, "scrollSpeed");
 					}
 					if (flipHorizontalProbability.HasValue)
