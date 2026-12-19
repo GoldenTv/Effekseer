@@ -396,6 +396,10 @@ void EffectRenderer::PlayEffect()
 
 	assert(effect_ != nullptr);
 
+	// A recorder can simulate many frames before its first Render(). LOD selection
+	// needs the configured camera from the initial update, including frame zero.
+	renderer_->SetCameraMatrix(parameter_.CameraMatrix);
+
 	auto createExternalModels = [&]() -> std::vector<Effekseer::ExternalModel>
 	{
 		std::vector<Effekseer::ExternalModel> externalModels;
@@ -681,10 +685,7 @@ void EffectRenderer::Update(int32_t frame)
 
 	auto updateInitialFrame = [this]()
 	{
-		Effekseer::Manager::UpdateParameter updateParameter;
-		updateParameter.DeltaFrame = 0.0f;
-		updateParameter.UpdateInterval = 0.0;
-		manager_->Update(updateParameter);
+		UpdatePaused();
 		initialFrameUpdated_ = true;
 	};
 

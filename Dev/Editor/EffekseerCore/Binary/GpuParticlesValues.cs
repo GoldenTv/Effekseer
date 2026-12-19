@@ -176,7 +176,7 @@ namespace Effekseer.Binary
 					AddColorEasing(data, value.RenderColor.ColorAll.Easing);
 					break;
 				case Data.StandardColorType.FCurve:
-					AddColorFCurve(data, value.RenderColor.ColorAll.FCurve, (int)value.Basic.LifeTime.ValueMax);
+					AddColorFCurve(data, value.RenderColor.ColorAll.FCurve, (int)value.Basic.LifeTime.Max);
 					break;
 				case Data.StandardColorType.Gradient:
 					AddColorGradient(data, value.RenderColor.ColorAll.Gradient);

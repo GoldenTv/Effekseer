@@ -128,90 +128,10 @@ namespace Effekseer.Mcp
 		{
 			return editor.InvokeAsync(() =>
 			{
-				if ((id == null) == (parentId == null))
-					throw new McpException("Provide either id (to edit) or parentId (to create), not both.");
-				if (parentId != null && string.IsNullOrWhiteSpace(name))
-					throw new McpException("Creating a node with parentId requires a non-empty name.");
-				if (name != null) ValidateName(name);
-
-				NodeBase parentNode = null;
-				Node existingNode = null;
-				if (parentId != null)
-				{
-					parentNode = Find(parentId).Node;
-					if (parentNode.GetLayerNumber() >= Constant.NodeLayerLimit)
-						throw new McpException("Maximum node depth reached.");
-				}
-				else
-				{
-					existingNode = EffectNode(id);
-				}
-
-				var parsedRenderer = renderer != null ? ParseRenderer(renderer) : (parentId != null ? Renderer.Sprite : (Renderer?)null);
-
+				var spec = new NodeSpec(id, parentId, name, isRendered, renderer, common, location, rotation,
+					scale, spawn, forceFields, rendererSettings, textures, material, uvs, advanced, colors, depth, killRule, collision, sound);
 				Node node = null;
-				Edit(() =>
-				{
-					if (parentNode != null)
-					{
-						node = parentNode.AddChild();
-						node.Name.Value = name;
-						node.DrawingValues.Type.Value = parsedRenderer ?? Renderer.Sprite;
-					}
-					else
-					{
-						node = existingNode;
-						if (name != null) node.Name.Value = name;
-						if (parsedRenderer.HasValue) node.DrawingValues.Type.Value = parsedRenderer.Value;
-					}
-
-					if (isRendered.HasValue) node.IsRendered.Value = isRendered.Value;
-					if (common != null) ApplyCommonSpec(node, common);
-					if (location != null) ApplyMotionSpec(node, "location", location);
-					if (rotation != null) ApplyMotionSpec(node, "rotation", rotation);
-					if (scale != null) ApplyMotionSpec(node, "scale", scale);
-					if (spawn != null) ApplySpawnSpec(node, spawn);
-					if (forceFields != null)
-					{
-						foreach (var ff in forceFields)
-						{
-							if (ff == null) throw new McpException("forceFields entries cannot be null.");
-							ApplyForceFieldSpec(node, ff);
-						}
-					}
-					if (rendererSettings != null) ApplyRendererSpec(node, rendererSettings);
-					// Apply material before textures if switching to Lighting/File exposes new slots, and textures before uvs so scrollSize auto-fills.
-					if (material != null) ApplyMaterialSpec(node, material);
-					if (textures != null)
-					{
-						foreach (var tex in textures)
-						{
-							if (tex == null) throw new McpException("textures entries cannot be null.");
-							ApplyTextureSpec(node, tex);
-						}
-					}
-					if (uvs != null)
-					{
-						foreach (var uv in uvs)
-						{
-							if (uv == null) throw new McpException("uvs entries cannot be null.");
-							ApplyUvSpec(node, uv);
-						}
-					}
-					if (advanced != null) ApplyAdvancedSpec(node, advanced);
-					if (colors != null)
-					{
-						foreach (var col in colors)
-						{
-							if (col == null) throw new McpException("colors entries cannot be null.");
-							ApplyColorSpec(node, col);
-						}
-					}
-					if (depth != null) ApplyDepthSpec(node, depth);
-					if (killRule != null) ApplyKillRuleSpec(node, killRule);
-					if (collision != null) ApplyCollisionSpec(node, collision);
-					if (sound != null) ApplySoundSpec(node, sound);
-				});
+				Edit(() => node = ApplyNode(spec, key => Find(key).Node));
 
 				var nid = Id(node);
 				var path = Find(nid).Path;

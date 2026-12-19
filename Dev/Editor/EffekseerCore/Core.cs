@@ -1299,6 +1299,23 @@ namespace Effekseer
 			IsChanged = true;
 		}
 
+		/// <summary>Apply undoable value edits as one command, rolling them back on failure.</summary>
+		public static void ApplyEdit(Action apply)
+		{
+			var wasChanged = IsChanged;
+			var selection = SelectedNode;
+			try
+			{
+				Command.CommandManager.RunCollection(apply);
+			}
+			catch
+			{
+				SelectedNode = selection;
+				IsChanged = wasChanged;
+				throw;
+			}
+		}
+
 		public static void Reload()
 		{
 			if (OnReload != null)

@@ -15,7 +15,8 @@ namespace Effekseer.Mcp
 {
 	internal sealed partial class EditorTools
 	{
-		record CurveChannel(string Name, IFCurve Curve, TimelineMode Timeline, EnumBase Selector, int Mode);
+		record CurveChannel(string Name, IFCurve Curve, TimelineMode Timeline, EnumBase Selector, int Mode,
+			Data.Value.Boolean Enabled = null);
 		public sealed record Handle([property: JsonRequired] float X, [property: JsonRequired] float Y);
 		public sealed record Keyframe([property: JsonRequired] int Frame, [property: JsonRequired] float Value,
 			string Interpolation = "Linear", Handle Left = null, Handle Right = null);
@@ -44,6 +45,22 @@ namespace Effekseer.Mcp
 				scale.Type, (int)ScaleValues.ParamaterType.SingleFCurve);
 
 			var common = node.RendererCommonValues;
+			var cutoff = node.AdvancedRendererCommonValuesValues.AlphaCutoffParam;
+			yield return new CurveChannel("alphaCutoff", cutoff.FCurve.S, cutoff.FCurve.Timeline, cutoff.Type,
+				(int)AlphaCutoffParameter.ParameterType.FCurve, cutoff.Enabled);
+			foreach (var (name, data) in new[] { ("customData1.", common.CustomData1), ("customData2.", common.CustomData2) })
+			{
+				var xy = data.FCurve;
+				var rgba = data.FCurveColor;
+				const int vectorMode = (int)CustomDataType.FCurve2D;
+				const int rgbaMode = (int)CustomDataType.FCurveColor;
+				yield return new CurveChannel(name + "x", xy.X, xy.Timeline, data.CustomData, vectorMode);
+				yield return new CurveChannel(name + "y", xy.Y, xy.Timeline, data.CustomData, vectorMode);
+				yield return new CurveChannel(name + "r", rgba.R, rgba.Timeline, data.CustomData, rgbaMode);
+				yield return new CurveChannel(name + "g", rgba.G, rgba.Timeline, data.CustomData, rgbaMode);
+				yield return new CurveChannel(name + "b", rgba.B, rgba.Timeline, data.CustomData, rgbaMode);
+				yield return new CurveChannel(name + "a", rgba.A, rgba.Timeline, data.CustomData, rgbaMode);
+			}
 			var uv = common.UVFCurve;
 			const int uvMode = (int)RendererCommonValues.UVType.FCurve;
 			yield return new CurveChannel("uvStart.x", uv.Start.X, uv.Start.Timeline, common.UV, uvMode);
@@ -51,10 +68,10 @@ namespace Effekseer.Mcp
 			yield return new CurveChannel("uvSize.x", uv.Size.X, uv.Size.Timeline, common.UV, uvMode);
 			yield return new CurveChannel("uvSize.y", uv.Size.Y, uv.Size.Timeline, common.UV, uvMode);
 
-			foreach (var slot in Colors(node.DrawingValues))
+			foreach (var slot in Colors(node.DrawingValues).Append(StandardSlot("gpuColor", node.GpuParticles.RenderColor.ColorAll)))
 			{
 				if (slot.Standard == null) continue;
-				var prefix = slot.Name == "all" ? "color." : $"color.{slot.Name}.";
+				var prefix = slot.Name switch { "all" => "color.", "gpuColor" => "gpuColor.", _ => $"color.{slot.Name}." };
 				var curve = slot.Standard.FCurve.FCurve;
 				const int colorMode = (int)StandardColorType.FCurve;
 				yield return new CurveChannel(prefix + "r", curve.R, curve.Timeline, slot.Mode, colorMode);
@@ -72,7 +89,7 @@ namespace Effekseer.Mcp
 			var curve = channel.Curve;
 			var keys = curve.Keys.Select(k => new Keyframe(k.Frame, k.ValueAsFloat, k.InterpolationType.ToString(),
 				new Handle(k.LeftX, k.LeftY), new Handle(k.RightX, k.RightY))).ToArray();
-			return new CurveInfo(channel.Name, channel.Selector.GetValueAsInt() == channel.Mode, channel.Timeline.Value.ToString(),
+			return new CurveInfo(channel.Name, channel.Selector.GetValueAsInt() == channel.Mode && channel.Enabled?.Value != false, channel.Timeline.Value.ToString(),
 				curve.StartType.Value.ToString(), curve.EndType.Value.ToString(), curve.Sampling.Value,
 				curve.OffsetMin.Value, curve.OffsetMax.Value, keys, sample.HasValue ? curve.GetValue(sample.Value) : null);
 		}
@@ -122,6 +139,84 @@ namespace Effekseer.Mcp
 			return () => ((FCurve<float>)curve).SetKeys(floats);
 		}
 
+		public sealed record CurveSpec(string Channel, Keyframe[] Keys, string Timeline = null, string StartEdge = null,
+			string EndEdge = null, int? Sampling = null, float? OffsetMin = null, float? OffsetMax = null, bool Activate = true);
+		public sealed record CurveBatch(CurveInfo[] Curves);
+
+		static Action PrepareCurve(CurveChannel target, CurveSpec spec)
+		{
+			var (_, keys, timeline, startEdge, endEdge, sampling, offsetMin, offsetMax, activate) = spec;
+			var curve = target.Curve;
+			if (keys == null) throw new McpException("Provide an array of keys.");
+			var setKeys = PrepareKeys(curve, keys);
+			var mode = timeline == null ? target.Timeline.Value : Option<FCurveTimelineMode>(timeline);
+			var start = startEdge == null ? curve.StartType.Value : Option<FCurveEdge>(startEdge);
+			var end = endEdge == null ? curve.EndType.Value : Option<FCurveEdge>(endEdge);
+			var min = offsetMin ?? curve.OffsetMin.Value;
+			var max = offsetMax ?? curve.OffsetMax.Value;
+			if (min > max || !float.IsFinite(min) || !float.IsFinite(max)) throw new McpException("Invalid offset range.");
+			if (sampling < 1 || sampling > 1000000) throw new McpException("Sampling must be between 1 and 1000000.");
+			return () =>
+			{
+				if (timeline != null) target.Timeline.Value = mode;
+				curve.StartType.Value = start;
+				curve.EndType.Value = end;
+				if (sampling.HasValue) curve.Sampling.Value = sampling.Value;
+				curve.OffsetMin.Value = min;
+				curve.OffsetMax.Value = max;
+				setKeys();
+				if (activate)
+				{
+					target.Selector.SetValue(target.Mode);
+					if (target.Enabled != null) target.Enabled.Value = true;
+				}
+			};
+		}
+
+		static Action PrepareCurves(Node node, CurveSpec[] curves)
+		{
+			if (curves == null || curves.Length == 0 || curves.Any(c => c == null) ||
+				curves.Select(c => c.Channel).Distinct().Count() != curves.Length)
+				throw new McpException("Supply one or more distinct channels.");
+			var channels = Curves(node).ToDictionary(c => c.Name);
+			var timelines = new Dictionary<TimelineMode, FCurveTimelineMode>();
+			var modes = new Dictionary<EnumBase, int>();
+			var actions = new List<Action>();
+			foreach (var spec in curves)
+			{
+				if (spec.Channel == null || !channels.TryGetValue(spec.Channel, out var target))
+					throw new McpException("Unknown channel. See get_core_schema.");
+				if (spec.Activate)
+				{
+					if (modes.TryGetValue(target.Selector, out var mode) && mode != target.Mode)
+						throw new McpException("These channels require mutually exclusive modes.");
+					modes[target.Selector] = target.Mode;
+				}
+				if (spec.Timeline != null)
+				{
+					var timeline = Option<FCurveTimelineMode>(spec.Timeline);
+					if (timelines.TryGetValue(target.Timeline, out var previous) && previous != timeline)
+						throw new McpException("Sibling channels must share one timeline.");
+					timelines[target.Timeline] = timeline;
+				}
+				actions.Add(PrepareCurve(target, spec));
+			}
+			return () => { foreach (var apply in actions) apply(); };
+		}
+
+		[McpServerTool(Name = "set_advanced_curve", OpenWorld = false, UseStructuredContent = true)]
+		[Description("Replace multiple channels in a single undo step. Each entry uses set_curve fields including keys, Bezier handles, offsets, edges and timeline. See get_core_schema for channels including alphaCutoff and customData1.x. Optionally sample all channels.")]
+		public Task<CurveBatch> SetAdvancedCurve(string id, CurveSpec[] curves, CancellationToken cancellationToken, int? sample = null)
+		{
+			return editor.InvokeAsync(() =>
+			{
+				var node = EffectNode(id);
+				Edit(PrepareCurves(node, curves));
+				var channels = Curves(node).ToDictionary(c => c.Name);
+				return new CurveBatch(curves.Select(c => ReadCurve(channels[c.Channel], sample)).ToArray());
+			}, cancellationToken);
+		}
+
 		[McpServerTool(Name = "set_curve", OpenWorld = false, UseStructuredContent = true)]
 		[Description("Replace one F-curve's sorted keys and activate the F-curve mode by default. Keys: [{frame, value, interpolation:'Linear'|'Bezier', left?:{x,y}, right?:{x,y}}]. [] clears keys.")]
 		public Task<CurveInfo> SetCurve(
@@ -140,27 +235,8 @@ namespace Effekseer.Mcp
 			return editor.InvokeAsync(() =>
 			{
 				var target = Channel(id, channel);
-				var curve = target.Curve;
-				if (keys == null) throw new McpException("Provide an array of keys.");
-				var setKeys = PrepareKeys(curve, keys);
-				var mode = timeline == null ? target.Timeline.Value : Option<FCurveTimelineMode>(timeline);
-				var start = startEdge == null ? curve.StartType.Value : Option<FCurveEdge>(startEdge);
-				var end = endEdge == null ? curve.EndType.Value : Option<FCurveEdge>(endEdge);
-				var min = offsetMin ?? curve.OffsetMin.Value;
-				var max = offsetMax ?? curve.OffsetMax.Value;
-				if (min > max || !float.IsFinite(min) || !float.IsFinite(max)) throw new McpException("Invalid offset range.");
-				if (sampling < 1 || sampling > 1000000) throw new McpException("Sampling must be between 1 and 1000000.");
-				Edit(() =>
-				{
-					target.Timeline.Value = mode;
-					curve.StartType.Value = start;
-					curve.EndType.Value = end;
-					if (sampling.HasValue) curve.Sampling.Value = sampling.Value;
-					curve.OffsetMin.Value = min;
-					curve.OffsetMax.Value = max;
-					setKeys();
-					if (activate) target.Selector.SetValue(target.Mode);
-				});
+				var apply = PrepareCurve(target, new CurveSpec(channel, keys, timeline, startEdge, endEdge, sampling, offsetMin, offsetMax, activate));
+				Edit(apply);
 				return ReadCurve(target);
 			}, cancellationToken);
 		}

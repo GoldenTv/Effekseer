@@ -107,10 +107,12 @@ namespace Effekseer.GUI.Dock
 			Manager.NativeManager.PopItemWidth();
 
 			
+			Manager.Viewer.LastDrawCalls = Manager.Viewer.EffectRenderer.GetAndResetDrawCall();
+			Manager.Viewer.LastVertexCount = Manager.Viewer.EffectRenderer.GetAndResetVertexCount();
 			string perfText =
 				"Current LOD: " + getLodIndexFromLodBit(Manager.Viewer.EffectRenderer.GetCurrentLOD()) + "  " + 
-				"D:" + Manager.Viewer.EffectRenderer.GetAndResetDrawCall().ToString("D3") + "  " +
-				"V:" + Manager.Viewer.EffectRenderer.GetAndResetVertexCount().ToString("D5") + "  " +
+				"D:" + Manager.Viewer.LastDrawCalls.ToString("D3") + "  " +
+				"V:" + Manager.Viewer.LastVertexCount.ToString("D5") + "  " +
 				"P:" + Manager.Viewer.EffectRenderer.GetInstanceCount().ToString("D5") + " ";
 
 			Manager.NativeManager.SameLine(contentSize.X - Manager.NativeManager.CalcTextSize(perfText).X);

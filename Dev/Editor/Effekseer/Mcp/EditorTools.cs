@@ -80,7 +80,7 @@ namespace Effekseer.Mcp
 			return Manager.CaptureViewport();
 		}
 
-		static byte[] CaptureOffscreenFramePng(int frame, int width, int height)
+		static byte[] CaptureOffscreenFramePng(int frame, int width, int height, string materialPath = null, bool backgroundOnly = false)
 		{
 			if (width < 16 || width > 4096 || height < 16 || height > 4096)
 				throw new McpException("width and height must be between 16 and 4096.");
@@ -104,7 +104,7 @@ namespace Effekseer.Mcp
 				try
 				{
 					Directory.SetCurrentDirectory(Application.StartDirectory);
-					using var recorder = viewer.CreateOffscreenRecorder(outPath, recParam, width, height)
+					using var recorder = viewer.CreateOffscreenRecorder(outPath, recParam, width, height, materialPath, backgroundOnly)
 						?? throw new McpException("Failed to initialize offscreen renderer.");
 					try
 					{
@@ -244,57 +244,81 @@ namespace Effekseer.Mcp
 			if (width.HasValue && (width < 16 || width > 4096 || height < 16 || height > 4096))
 				throw new McpException("width and height must be between 16 and 4096.");
 
-			var previous = await editor.InvokeAsync(() =>
-			{
-				foreach (var frame in frames)
-				{
-					if (frame < Core.StartFrame || frame > Core.EndFrame)
-						throw new McpException($"Frame {frame} must be between {Core.StartFrame} and {Core.EndFrame}.");
-				}
-				return CurrentTimeline();
-			}, cancellationToken);
-
 			var content = new System.Collections.Generic.List<ContentBlock>(frames.Length * 2);
+			void Append(int frame, ReadOnlyMemory<byte> image)
+			{
+				content.Add(new TextContentBlock { Text = $"frame={frame}" });
+				content.Add(ImageContentBlock.FromBytes(image, "image/png"));
+			}
 			if (width.HasValue)
 			{
+				var root = await editor.InvokeAsync(() => { CheckFrames(frames); return Core.Root; }, cancellationToken);
 				foreach (var frame in frames)
 				{
-					var bytes = await editor.InvokeAsync(() => CaptureOffscreenFramePng(frame, width.Value, height.Value),
-						cancellationToken, trackStats: false, timeoutSeconds: 30);
-					content.Add(new TextContentBlock { Text = $"frame={frame}" });
-					content.Add(ImageContentBlock.FromBytes(bytes, "image/png"));
+					var bytes = await editor.InvokeAsync(() =>
+					{
+						if (Core.Root != root) throw new McpException("Document changed during capture.");
+						return CaptureOffscreenFramePng(frame, width.Value, height.Value);
+					}, cancellationToken, trackStats: false, timeoutSeconds: 30);
+					Append(frame, bytes);
 				}
-				return new CallToolResult { Content = content };
 			}
+			else
+			{
+				var images = await SampleViewport(frames, CaptureViewportSafe, cancellationToken);
+				for (int i = 0; i < frames.Length; i++) Append(frames[i], images[i]);
+			}
+			return new CallToolResult { Content = content };
+		}
 
+		readonly SemaphoreSlim viewportSampling = new(1, 1);
+
+		async Task<T[]> SampleViewport<T>(int[] frames, Func<T> sample, CancellationToken token,
+			[System.Runtime.CompilerServices.CallerMemberName] string caller = null)
+		{
+			if (!await viewportSampling.WaitAsync(0, token)) throw new McpException("Another viewport capture is in progress.");
 			try
 			{
-				foreach (var frame in frames)
+				var state = await editor.InvokeAsync(() =>
 				{
-					await editor.InvokeAsync(() =>
-					{
-						var viewer = Manager.Viewer;
-						if (!viewer.IsPlaying) viewer.PlayViewer();
-						if (!viewer.IsPaused) viewer.PauseAndResumeViewer();
-						viewer.Current = frame;
-						return true;
-					}, cancellationToken, trackStats: false);
-					var image = await editor.InvokeAsync(CaptureViewportSafe, cancellationToken, trackStats: false);
-					content.Add(new TextContentBlock { Text = $"frame={frame}" });
-					content.Add(ImageContentBlock.FromBytes(image, "image/png"));
-				}
-			}
-			finally
-			{
+					CheckFrames(frames);
+					return (Root: Core.Root, Before: CurrentTimeline());
+				}, token, caller);
+				var results = new T[frames.Length];
+				bool moved = false;
 				try
 				{
-					await editor.InvokeAsync(() =>
+					for (int i = 0; i < frames.Length; i++)
 					{
-						var viewer = Manager.Viewer;
-						if (!previous.Playing && !previous.Paused)
+						int frame = frames[i];
+						await editor.InvokeAsync(() =>
 						{
-							viewer.StopViewer();
-						}
+							if (Core.Root != state.Root) throw new McpException("Document changed while sampling.");
+							var viewer = Manager.Viewer;
+							if (!viewer.IsPlaying) viewer.PlayViewer();
+							if (!viewer.IsPaused) viewer.PauseAndResumeViewer();
+							moved = true;
+							viewer.Current = frame;
+							return true;
+						}, token, trackStats: false);
+						// The editor services one queued action per draw.
+						results[i] = await editor.InvokeAsync(() =>
+						{
+							if (Core.Root != state.Root || !Manager.Viewer.IsPaused || Manager.Viewer.Current != frame)
+								throw new McpException("Timeline changed while sampling.");
+							return sample();
+						}, token, trackStats: false);
+					}
+					return results;
+				}
+				finally
+				{
+					if (moved) await editor.InvokeAsync(() =>
+					{
+						if (Core.Root != state.Root) return false;
+						var viewer = Manager.Viewer;
+						var previous = state.Before;
+						if (!previous.Playing && !previous.Paused) viewer.StopViewer();
 						else
 						{
 							if (!viewer.IsPlaying) viewer.PlayViewer();
@@ -305,12 +329,8 @@ namespace Effekseer.Mcp
 						return true;
 					}, CancellationToken.None, trackStats: false);
 				}
-				catch
-				{
-				}
 			}
-
-			return new CallToolResult { Content = content };
+			finally { viewportSampling.Release(); }
 		}
 
 		[McpServerTool(Name = "set_timeline_range", Destructive = false, OpenWorld = false, UseStructuredContent = true)]

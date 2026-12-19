@@ -65,10 +65,19 @@ namespace Effekseer.Mcp
 				if (horizontalCount < 1) throw new McpException("horizontalCount must be >= 1.");
 
 				var end = endFrame ?? Core.EndFrame;
-				if (startFrame < 0 || end < startFrame)
-					throw new McpException("Require 0 <= startFrame <= endFrame.");
+				if (startFrame < 0 || end < startFrame || end > 1000000 || frequency > 1000000)
+					throw new McpException("Require 0 <= startFrame <= endFrame <= 1000000 and frequency <= 1000000.");
 				var count = (end - startFrame) / frequency + 1;
 				if (count > 600) throw new McpException("At most 600 frames can be exported in one call.");
+				if (mode == swig.RecordingModeType.SpriteSheet)
+				{
+					long columns = horizontalCount, rows = (count + columns - 1) / columns;
+					long sheetWidth = columns * width * scale, sheetHeight = rows * height * scale;
+					if (sheetWidth > 16384 || sheetHeight > 16384 || sheetWidth * sheetHeight > 67108864)
+						throw new McpException("Sheet exceeds 16384 per axis or 64 MiPixels. Reduce dimensions or use sequence.");
+				}
+				if (mode == swig.RecordingModeType.H264 && (width * scale % 2 != 0 || height * scale % 2 != 0 || frequency > 60))
+					throw new McpException("H.264 requires even scaled dimensions and a frequency of 1-60.");
 
 				var destination = ResolvePath(path, expectedExt);
 				var directory = Path.GetDirectoryName(destination);
@@ -94,42 +103,83 @@ namespace Effekseer.Mcp
 
 				foreach (var f in expectedFiles) CheckDestination(f, overwrite);
 
-				var viewer = Manager.Viewer ?? throw new McpException("The preview viewer is not ready.");
-				var prevDir = Directory.GetCurrentDirectory();
+				// Stage every frame first. An interrupted sequence must not replace a prior export.
+				var work = Path.Combine(directory, ".effekseer-media-" + Guid.NewGuid().ToString("N"));
+				Directory.CreateDirectory(work);
+				bool keepBackups = false;
 				try
 				{
-					Directory.SetCurrentDirectory(Application.StartDirectory);
-					var recParam = new swig.RecordingParameter
-					{
-						RecordingMode = mode,
-						Count = count,
-						HorizontalCount = horizontalCount,
-						Freq = frequency,
-						OffsetFrame = startFrame,
-						Transparence = transp,
-						Scale = scale,
-					};
-
-					using var recorder = viewer.CreateOffscreenRecorder(destination, recParam, width, height)
-						?? throw new McpException("Failed to start media recorder.");
+					var viewer = Manager.Viewer ?? throw new McpException("The preview viewer is not ready.");
+					var prevDir = Directory.GetCurrentDirectory();
 					try
 					{
-						while (!recorder.IsCompleted()) recorder.Step(4);
+						Directory.SetCurrentDirectory(Application.StartDirectory);
+						var recParam = new swig.RecordingParameter
+						{
+							RecordingMode = mode,
+							Count = count,
+							HorizontalCount = horizontalCount,
+							Freq = frequency,
+							OffsetFrame = startFrame,
+							Transparence = transp,
+							Scale = scale,
+						};
+
+						using var recorder = viewer.CreateOffscreenRecorder(Path.Combine(work, Path.GetFileName(destination)), recParam, width, height)
+							?? throw new McpException("Failed to start media recorder.");
+						try
+						{
+							while (!recorder.IsCompleted())
+							{
+								cancellationToken.ThrowIfCancellationRequested();
+								recorder.Step(4);
+							}
+						}
+						finally
+						{
+							recorder.End();
+						}
 					}
 					finally
 					{
-						recorder.End();
+						Directory.SetCurrentDirectory(prevDir);
 					}
+					var staged = expectedFiles.Select(f => new FileInfo(Path.Combine(work, Path.GetFileName(f)))).ToArray();
+					if (staged.Any(f => !f.Exists || f.Length == 0))
+						throw new McpException("Recorder produced an incomplete export. Check encoder availability and dimensions.");
+					long total = staged.Sum(f => f.Length);
+					cancellationToken.ThrowIfCancellationRequested();
+					int published = 0;
+					string Backup(int i) => Path.Combine(work, $"prior-{i}.bak");
+					try
+					{
+						for (; published < staged.Length; published++)
+						{
+							var target = expectedFiles[published];
+							if (overwrite && File.Exists(target)) File.Replace(staged[published].FullName, target, Backup(published));
+							else File.Move(staged[published].FullName, target);
+						}
+					}
+					catch
+					{
+						for (int i = published - 1; i >= 0; i--)
+						{
+							try
+							{
+								if (File.Exists(Backup(i))) File.Move(Backup(i), expectedFiles[i], true);
+								else File.Delete(expectedFiles[i]);
+							}
+							catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { keepBackups = true; }
+						}
+						if (keepBackups) throw new McpException($"Could not restore every output. Recovery files are in {work}.");
+						throw;
+					}
+					return new MediaExportResult(fmt, expectedFiles.ToArray(), count, width * scale, height * scale, total);
 				}
 				finally
 				{
-					Directory.SetCurrentDirectory(prevDir);
+					if (!keepBackups) Directory.Delete(work, true);
 				}
-
-				var created = expectedFiles.Where(File.Exists).ToArray();
-				if (created.Length == 0) throw new McpException("Media export produced no files.");
-				long totalBytes = created.Sum(f => new FileInfo(f).Length);
-				return new MediaExportResult(fmt, created, count, width * scale, height * scale, totalBytes);
 			}, cancellationToken, timeoutSeconds: 60);
 		}
 
@@ -173,6 +223,17 @@ namespace Effekseer.Mcp
 
 					foreach (var tex in Textures(node))
 						AddRef(nid, nname, "Texture", tex.Name, tex.Path, checkImageSize: true);
+
+					var gpu = node.GpuParticles;
+					if (gpu.Enabled.Value)
+					{
+						AddRef(nid, nname, "Texture", "gpu.color", gpu.RenderMaterial.ColorTexture.Path, true);
+						AddRef(nid, nname, "Texture", "gpu.normal", gpu.RenderMaterial.NormalTexture.Path, true);
+						if (gpu.EmitShape.Shape.Value == GpuParticlesValues.EmitShapeParams.ShapeType.Model)
+							AddRef(nid, nname, "Model", "gpu.emit", gpu.EmitShape.ModelPath);
+						if (gpu.RenderShape.Shape.Value == GpuParticlesValues.RenderShapeParams.ShapeType.Model)
+							AddRef(nid, nname, "Model", "gpu.render", gpu.RenderShape.ModelPath);
+					}
 
 					if (node.RendererCommonValues.Material.Value == RendererCommonValues.MaterialType.File)
 						AddRef(nid, nname, "Material", "material", node.RendererCommonValues.MaterialFile.Path);
@@ -224,8 +285,11 @@ namespace Effekseer.Mcp
 					{
 						var assetExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 							{ ".png", ".dds", ".tga", ".efkmat", ".efkmodel", ".fbx", ".glb", ".gltf", ".obj", ".mqo", ".efkcurve", ".wav" };
-						foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+						var options = new EnumerationOptions { RecurseSubdirectories = true,
+							IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+						foreach (var f in Directory.EnumerateFiles(dir, "*", options))
 						{
+							cancellationToken.ThrowIfCancellationRequested();
 							if (assetExts.Contains(Path.GetExtension(f)))
 							{
 								nearby.Add(Path.GetRelativePath(dir, f).Replace('\\', '/'));

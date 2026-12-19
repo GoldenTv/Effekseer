@@ -39,8 +39,8 @@ class PinParameter
 public:
 	std::string Name;
 	std::string Description;
-	ValueType Type;
-	DefaultType Default;
+	ValueType Type = ValueType::Unknown;
+	DefaultType Default = DefaultType::Value;
 	std::array<float, 4> DefaultValues;
 
 	PinParameter()

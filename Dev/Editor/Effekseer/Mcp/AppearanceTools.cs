@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Effekseer.Command;
 using Effekseer.Data;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
@@ -26,22 +25,7 @@ namespace Effekseer.Mcp
 			throw new McpException($"Expected one of {string.Join(", ", Enum.GetNames<T>())}.");
 		}
 
-		static void Edit(Action apply)
-		{
-			CommandManager.StartCollection();
-			var before = CommandManager.UndoCount;
-			try
-			{
-				apply();
-			}
-			catch
-			{
-				CommandManager.EndCollection();
-				if (CommandManager.UndoCount > before) CommandManager.Undo(removeCommand: true);
-				throw;
-			}
-			CommandManager.EndCollection();
-		}
+		static void Edit(Action apply) => Core.ApplyEdit(apply);
 
 		public sealed record Appearance(string Id, string Renderer, ColorInfo[] Colors, TextureInfo[] Textures,
 			MaterialInfo Material, string[] CurveChannels);

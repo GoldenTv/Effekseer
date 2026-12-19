@@ -253,6 +253,33 @@ namespace Effekseer.Command
 			cmd_collections_count++;
 		}
 
+		// Discard failed edits before EndCollection can replace the redo history.
+		internal static void RunCollection(Action apply)
+		{
+			int depth = cmd_collections_count;
+			int start = cmd_collections.Count;
+			StartCollection();
+			try
+			{
+				apply();
+			}
+			catch
+			{
+				try
+				{
+					for (int i = cmd_collections.Count - 1; i >= start; i--)
+						cmd_collections[i].Unexecute();
+				}
+				finally
+				{
+					cmd_collections.RemoveRange(start, cmd_collections.Count - start);
+					cmd_collections_count = depth;
+				}
+				throw;
+			}
+			EndCollection();
+		}
+
 		/// <summary>
 		/// コマンドのグループ化終了
 		/// </summary>

@@ -42,6 +42,9 @@ namespace Effekseer.GUI
 		/// </summary>
 		public bool IsChanged { get; set; } = true;
 
+		public int LastDrawCalls { get; internal set; }
+		public int LastVertexCount { get; internal set; }
+
 		/// <summary>
 		/// Is required to reload in the next frame
 		/// </summary>
@@ -183,9 +186,22 @@ namespace Effekseer.GUI
 			IsRequiredToReload = false;
 		}
 
-		public swig.EffectRecorder CreateOffscreenRecorder(string path, swig.RecordingParameter recordingParameter, int width, int height)
+		unsafe swig.Effect LoadPreview(NodeRoot root)
 		{
-			EnsureEffectLoaded();
+			var data = new Binary.Exporter().Export(root);
+			fixed (byte* p = data)
+				return effectFactory.LoadEffect(new IntPtr(p), data.Length, Utils.Misc.BackSlashToSlash(root.GetFullPath()));
+		}
+
+		public swig.EffectRecorder CreateOffscreenRecorder(string path, swig.RecordingParameter recordingParameter, int width, int height,
+			string materialPath = null, bool backgroundOnly = false)
+		{
+			var root = backgroundOnly ? NodeRoot.EmptyPreview() : materialPath == null ? null :
+				NodeRoot.MaterialPreview(materialPath, ViewPointController.GetDistance() * 0.85f);
+			if (root == null) EnsureEffectLoaded();
+			using var preview = root == null ? null : LoadPreview(root);
+			if (root != null && preview == null) throw new InvalidOperationException("Could not load detached preview.");
+			using var behavior = preview == null ? EffectRenderer.GetBehavior() : new swig.ViewerEffectBehavior();
 
 			var dir = System.IO.Path.GetDirectoryName(path);
 			var fileWExt = System.IO.Path.GetFileNameWithoutExtension(path);
@@ -247,10 +263,10 @@ namespace Effekseer.GUI
 						recordingParameter,
 						size,
 						EffectRenderer.GetIsSRGBMode(),
-						EffectRenderer.GetBehavior(),
+						behavior,
 						EffectRenderer.GetExternalModels(),
 						EffectRenderer.GetPostEffectParameter(),
-						EffectRenderer.GetEffect()))
+						preview ?? EffectRenderer.GetEffect()))
 				{
 					return recorder;
 				}
