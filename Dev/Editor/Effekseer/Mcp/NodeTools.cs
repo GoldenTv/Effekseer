@@ -22,7 +22,7 @@ namespace Effekseer.Mcp
 		string Id(NodeBase node) => ids.GetValue(node, _ => Guid.NewGuid().ToString("N"));
 
 		public sealed record NodeInfo(string Id, string ParentId, string Path, string Name, string Renderer, bool IsRendered, bool IsSelected);
-		public sealed record EffectSnapshot(string FileName, bool IsChanged, List<NodeInfo> Nodes);
+		public sealed record EffectSnapshot(string FileName, bool IsChanged, List<NodeInfo> Nodes, ValidationIssue[] CurveWarnings = null);
 		public sealed record Position([property: JsonRequired] float X, [property: JsonRequired] float Y, [property: JsonRequired] float Z);
 		public sealed record NodeDetails(NodeInfo Node, string ParentId, string[] Children, int? LifeMin, int? LifeMax,
 			int? MaxGeneration, bool Infinite, string PositionMode, Position FixedPosition);

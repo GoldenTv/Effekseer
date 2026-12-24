@@ -16,7 +16,10 @@ namespace Effekseer.Mcp
 	internal sealed partial class EditorTools
 	{
 		record CurveChannel(string Name, IFCurve Curve, TimelineMode Timeline, EnumBase Selector, int Mode,
-			Data.Value.Boolean Enabled = null);
+			Data.Value.Boolean Enabled = null, bool LayerEnabled = true)
+		{
+			public bool Active => LayerEnabled && Selector.GetValueAsInt() == Mode && Enabled?.Value != false;
+		}
 		public sealed record Handle([property: JsonRequired] float X, [property: JsonRequired] float Y);
 		public sealed record Keyframe([property: JsonRequired] int Frame, [property: JsonRequired] float Value,
 			string Interpolation = "Linear", Handle Left = null, Handle Right = null);
@@ -61,12 +64,18 @@ namespace Effekseer.Mcp
 				yield return new CurveChannel(name + "b", rgba.B, rgba.Timeline, data.CustomData, rgbaMode);
 				yield return new CurveChannel(name + "a", rgba.A, rgba.Timeline, data.CustomData, rgbaMode);
 			}
-			var uv = common.UVFCurve;
-			const int uvMode = (int)RendererCommonValues.UVType.FCurve;
-			yield return new CurveChannel("uvStart.x", uv.Start.X, uv.Start.Timeline, common.UV, uvMode);
-			yield return new CurveChannel("uvStart.y", uv.Start.Y, uv.Start.Timeline, common.UV, uvMode);
-			yield return new CurveChannel("uvSize.x", uv.Size.X, uv.Size.Timeline, common.UV, uvMode);
-			yield return new CurveChannel("uvSize.y", uv.Size.Y, uv.Size.Timeline, common.UV, uvMode);
+			foreach (var uv in UvTargets(node))
+			{
+				var prefix = uv.Slot == "color" ? "" : uv.Slot + ".";
+				var start = uv.Curve.Start;
+				var size = uv.Curve.Size;
+				CurveChannel Axis(string name, IFCurve curve, TimelineMode timeline) =>
+					new(prefix + name, curve, timeline, uv.Mode, (int)RendererCommonValues.UVType.FCurve, LayerEnabled: uv.LayerEnabled);
+				yield return Axis("uvStart.x", start.X, start.Timeline);
+				yield return Axis("uvStart.y", start.Y, start.Timeline);
+				yield return Axis("uvSize.x", size.X, size.Timeline);
+				yield return Axis("uvSize.y", size.Y, size.Timeline);
+			}
 
 			foreach (var slot in Colors(node.DrawingValues).Append(StandardSlot("gpuColor", node.GpuParticles.RenderColor.ColorAll)))
 			{
@@ -74,10 +83,11 @@ namespace Effekseer.Mcp
 				var prefix = slot.Name switch { "all" => "color.", "gpuColor" => "gpuColor.", _ => $"color.{slot.Name}." };
 				var curve = slot.Standard.FCurve.FCurve;
 				const int colorMode = (int)StandardColorType.FCurve;
-				yield return new CurveChannel(prefix + "r", curve.R, curve.Timeline, slot.Mode, colorMode);
-				yield return new CurveChannel(prefix + "g", curve.G, curve.Timeline, slot.Mode, colorMode);
-				yield return new CurveChannel(prefix + "b", curve.B, curve.Timeline, slot.Mode, colorMode);
-				yield return new CurveChannel(prefix + "a", curve.A, curve.Timeline, slot.Mode, colorMode);
+				bool enabled = slot.Name != "gpuColor" || node.GpuParticles.Enabled.Value;
+				yield return new CurveChannel(prefix + "r", curve.R, curve.Timeline, slot.Mode, colorMode, LayerEnabled: enabled);
+				yield return new CurveChannel(prefix + "g", curve.G, curve.Timeline, slot.Mode, colorMode, LayerEnabled: enabled);
+				yield return new CurveChannel(prefix + "b", curve.B, curve.Timeline, slot.Mode, colorMode, LayerEnabled: enabled);
+				yield return new CurveChannel(prefix + "a", curve.A, curve.Timeline, slot.Mode, colorMode, LayerEnabled: enabled);
 			}
 		}
 
@@ -89,7 +99,7 @@ namespace Effekseer.Mcp
 			var curve = channel.Curve;
 			var keys = curve.Keys.Select(k => new Keyframe(k.Frame, k.ValueAsFloat, k.InterpolationType.ToString(),
 				new Handle(k.LeftX, k.LeftY), new Handle(k.RightX, k.RightY))).ToArray();
-			return new CurveInfo(channel.Name, channel.Selector.GetValueAsInt() == channel.Mode && channel.Enabled?.Value != false, channel.Timeline.Value.ToString(),
+			return new CurveInfo(channel.Name, channel.Active, channel.Timeline.Value.ToString(),
 				curve.StartType.Value.ToString(), curve.EndType.Value.ToString(), curve.Sampling.Value,
 				curve.OffsetMin.Value, curve.OffsetMax.Value, keys, sample.HasValue ? curve.GetValue(sample.Value) : null);
 		}

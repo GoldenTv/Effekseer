@@ -35,51 +35,75 @@ namespace Effekseer.Mcp
 		public Task<BatchResult> ConfigureNodesBatch(NodeSpec[] nodes, CancellationToken cancellationToken,
 			Dictionary<string, JsonElement> effectProperties = null)
 		{
-			return editor.InvokeAsync(() =>
+			return editor.InvokeAsync(() => ApplyBatch(nodes, effectProperties, cancellationToken), cancellationToken, timeoutSeconds: 30);
+		}
+
+		[McpServerTool(Name = "create_effect_from_json", Destructive = true, OpenWorld = false, UseStructuredContent = true)]
+		[Description("Build a complete effect tree directly in Core from 1-256 JSON node specs, replacing the active hierarchy in one undoable edit. " +
+			"Same fields as configure_nodes_batch, but omit live IDs. Top-level nodes need only name. Use key and parentKey for children. " +
+			"Preserves the document path, timeline and unspecified global settings. Does not write files. Unsaved changes require discardChanges=true.")]
+		public Task<BatchResult> CreateEffectFromJson(NodeSpec[] nodes, CancellationToken cancellationToken,
+			Dictionary<string, JsonElement> effectProperties = null, bool discardChanges = false)
+		{
+			return editor.InvokeAsync(() => ApplyBatch(nodes, effectProperties, cancellationToken, replace: true, discardChanges: discardChanges),
+				cancellationToken, timeoutSeconds: 30);
+		}
+
+		BatchResult ApplyBatch(NodeSpec[] nodes, Dictionary<string, JsonElement> effectProperties, CancellationToken cancellationToken,
+			bool replace = false, bool discardChanges = false)
+		{
+			if (nodes == null || nodes.Length is < 1 or > 256)
+				throw new McpException("Provide 1-256 node specifications.");
+
+			if (replace) EnsureCanReplaceDocument(discardChanges);
+			var existing = replace ? new Dictionary<string, NodeBase> { [Id(Core.Root)] = Core.Root }
+				: Walk(Core.Root).ToDictionary(e => Id(e.Node), e => e.Node);
+			var keys = new Dictionary<string, Node>(StringComparer.Ordinal);
+			var results = new Node[nodes.Length];
+			NodeBase Lookup(string id) => existing.TryGetValue(id, out var node) ? node
+				: throw new McpException("Unknown node ID. Refresh list_nodes.");
+
+			Edit(() =>
 			{
-				if (nodes == null || nodes.Length is < 1 or > 256)
-					throw new McpException("Provide 1-256 node specifications.");
-
-				var existing = Walk(Core.Root).ToDictionary(e => Id(e.Node), e => e.Node);
-				var keys = new Dictionary<string, Node>(StringComparer.Ordinal);
-				var results = new Node[nodes.Length];
-				NodeBase Lookup(string id) => existing.TryGetValue(id, out var node) ? node
-					: throw new McpException("Unknown node ID. Refresh list_nodes.");
-
-				Edit(() =>
+				if (replace) Core.Root.ClearChildren();
+				if (effectProperties != null) ApplyProperties(Core.Root, effectProperties);
+				for (int i = 0; i < nodes.Length; i++)
 				{
-					if (effectProperties != null) ApplyProperties(Core.Root, effectProperties);
-					for (int i = 0; i < nodes.Length; i++)
+					cancellationToken.ThrowIfCancellationRequested();
+					try
 					{
-						cancellationToken.ThrowIfCancellationRequested();
-						try
+						var s = nodes[i] ?? throw new McpException("Expected a node object.");
+						if (replace)
 						{
-							var s = nodes[i] ?? throw new McpException("Expected a node object.");
-							if (s.Key != null && (string.IsNullOrWhiteSpace(s.Key) || keys.ContainsKey(s.Key)))
-								throw new McpException("key must be non-empty and unique.");
-							if (s.ParentKey != null)
-							{
-								if (s.ParentId != null || !keys.TryGetValue(s.ParentKey, out var parent))
-									throw new McpException("Use an earlier key for parentKey and omit parentId.");
-								s = s with { ParentId = Id(parent) };
-							}
-							var node = ApplyNode(s, Lookup);
-							results[i] = node;
-							if (s.Key != null)
-							{
-								keys.Add(s.Key, node);
-								existing[Id(node)] = node;
-							}
+							if (s.Id != null || s.ParentId != null)
+								throw new McpException("Use key and parentKey only. Omit parentKey for a top-level node.");
+							if (s.ParentKey == null) s = s with { ParentId = Id(Core.Root) };
 						}
-						catch (McpException e)
+						if (s.Key != null && (string.IsNullOrWhiteSpace(s.Key) || keys.ContainsKey(s.Key)))
+							throw new McpException("key must be non-empty and unique.");
+						if (s.ParentKey != null)
 						{
-							throw new McpException($"nodes[{i}]: {e.Message}");
+							if (s.ParentId != null || !keys.TryGetValue(s.ParentKey, out var parent))
+								throw new McpException("Use an earlier key for parentKey and omit parentId.");
+							s = s with { ParentId = Id(parent) };
+						}
+						var node = ApplyNode(s, Lookup);
+						results[i] = node;
+						if (s.Key != null)
+						{
+							keys.Add(s.Key, node);
+							existing[Id(node)] = node;
 						}
 					}
-				});
-				var paths = Walk(Core.Root).ToDictionary(e => e.Node, e => e.Path);
-				return new BatchResult(results.Select((n, i) => new BatchNode(nodes[i].Key, Describe(n, paths[n]))).ToArray(), CurrentHistory);
-			}, cancellationToken, timeoutSeconds: 30);
+					catch (McpException e)
+					{
+						throw new McpException($"nodes[{i}]: {e.Message}");
+					}
+				}
+			});
+			if (replace) ClearDetachedSelection();
+			var paths = Walk(Core.Root).ToDictionary(e => e.Node, e => e.Path);
+			return new BatchResult(results.Select((n, i) => new BatchNode(nodes[i].Key, Describe(n, paths[n]))).ToArray(), CurrentHistory);
 		}
 
 		static Node ApplyNode(NodeSpec s, Func<string, NodeBase> lookup)

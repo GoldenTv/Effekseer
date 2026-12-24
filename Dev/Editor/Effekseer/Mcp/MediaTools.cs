@@ -187,120 +187,131 @@ namespace Effekseer.Mcp
 		[Description("Inspect all textures, models, curves, materials and sounds referenced by the active effect, list nearby asset files, and report health warnings (missing files, zero-size UVScroll, etc.).")]
 		public Task<AssetDiagnostics> InspectAssets(CancellationToken cancellationToken)
 		{
-			return editor.InvokeAsync(() =>
+			return editor.InvokeAsync(() => ReadAssets(cancellationToken, listNearby: true), cancellationToken);
+		}
+
+		AssetDiagnostics ReadAssets(CancellationToken cancellationToken, bool listNearby, List<ValidationIssue> issues = null)
+		{
+			var refs = new List<AssetRef>();
+			var warnings = new List<string>();
+			var seenNodes = 0;
+			string nodePath = null;
+			void Warn(string code, string message, string id, string name)
 			{
-				var refs = new List<AssetRef>();
-				var warnings = new List<string>();
-				var seenNodes = 0;
+				warnings.Add(message);
+				issues?.Add(new(code, message, id, nodePath, name));
+			}
 
-				void AddRef(string nodeId, string nodeName, string kind, string slot, Data.Value.Path path, bool checkImageSize = false)
+			void AddRef(string nodeId, string nodeName, string kind, string slot, Data.Value.Path path, bool checkImageSize = false)
+			{
+				if (path == null) return;
+				var rel = path.RelativePath ?? string.Empty;
+				var abs = path.AbsolutePath ?? string.Empty;
+				if (string.IsNullOrEmpty(rel) && string.IsNullOrEmpty(abs)) return;
+				bool exists = !string.IsNullOrEmpty(abs) && File.Exists(abs);
+				int? w = null, h = null;
+				if (exists && checkImageSize)
 				{
-					if (path == null) return;
-					var rel = path.RelativePath ?? string.Empty;
-					var abs = path.AbsolutePath ?? string.Empty;
-					if (string.IsNullOrEmpty(rel) && string.IsNullOrEmpty(abs)) return;
-					bool exists = !string.IsNullOrEmpty(abs) && File.Exists(abs);
-					int? w = null, h = null;
-					if (exists && checkImageSize)
-					{
-						var ti = new Utils.TextureInformation();
-						if (ti.Load(abs) && ti.Width > 0 && ti.Height > 0) { w = ti.Width; h = ti.Height; }
-						else warnings.Add($"{nodeName} ({slot}): texture could not be decoded ({abs}).");
-					}
-					else if (!exists)
-					{
-						warnings.Add($"{nodeName} ({slot}): missing {kind} file '{rel}'.");
-					}
-					refs.Add(new AssetRef(nodeId, nodeName, kind, slot, rel, abs, exists, w, h));
+					var ti = new Utils.TextureInformation();
+					if (ti.Load(abs) && ti.Width > 0 && ti.Height > 0) { w = ti.Width; h = ti.Height; }
+					else Warn("invalidTexture", $"{nodeName} ({slot}): texture could not be decoded ({abs}).", nodeId, nodeName);
+				}
+				else if (!exists)
+				{
+					Warn("missingAsset", $"{nodeName} ({slot}): missing {kind} file '{rel}'.", nodeId, nodeName);
+				}
+				refs.Add(new AssetRef(nodeId, nodeName, kind, slot, rel, abs, exists, w, h));
+			}
+
+			foreach (var (nodeBase, path) in Walk(Core.Root))
+			{
+				if (nodeBase is not Node node) continue;
+				cancellationToken.ThrowIfCancellationRequested();
+				nodePath = path;
+				seenNodes++;
+				var nid = Id(node);
+				var nname = node.Name.Value;
+
+				foreach (var tex in Textures(node))
+					AddRef(nid, nname, "Texture", tex.Name, tex.Path, checkImageSize: true);
+
+				var gpu = node.GpuParticles;
+				if (gpu.Enabled.Value)
+				{
+					AddRef(nid, nname, "Texture", "gpu.color", gpu.RenderMaterial.ColorTexture.Path, true);
+					AddRef(nid, nname, "Texture", "gpu.normal", gpu.RenderMaterial.NormalTexture.Path, true);
+					if (gpu.EmitShape.Shape.Value == GpuParticlesValues.EmitShapeParams.ShapeType.Model)
+						AddRef(nid, nname, "Model", "gpu.emit", gpu.EmitShape.ModelPath);
+					if (gpu.RenderShape.Shape.Value == GpuParticlesValues.RenderShapeParams.ShapeType.Model)
+						AddRef(nid, nname, "Model", "gpu.render", gpu.RenderShape.ModelPath);
 				}
 
-				foreach (var (nodeBase, _) in Walk(Core.Root))
+				if (node.RendererCommonValues.Material.Value == RendererCommonValues.MaterialType.File)
+					AddRef(nid, nname, "Material", "material", node.RendererCommonValues.MaterialFile.Path);
+
+				if (node.DrawingValues.Type.Value == RendererValues.ParamaterType.Model &&
+					node.DrawingValues.Model.ModelReference.Value == ModelReferenceType.File)
 				{
-					if (nodeBase is not Node node) continue;
-					seenNodes++;
-					var nid = Id(node);
-					var nname = node.Name.Value;
+					AddRef(nid, nname, "Model", "renderer.model", node.DrawingValues.Model.Model);
+					if (string.IsNullOrEmpty(node.DrawingValues.Model.Model.AbsolutePath))
+						Warn("missingModel", $"{nname}: Model renderer uses ModelReference=File with no model path.", nid, nname);
+				}
+				else if (node.DrawingValues.Type.Value == RendererValues.ParamaterType.Model &&
+					node.DrawingValues.Model.ModelReference.Value == ModelReferenceType.ProceduralModel &&
+					node.DrawingValues.Model.Reference.Index < 0)
+				{
+					Warn("missingModel", $"{nname}: Model renderer uses ProceduralModel with no model bound.", nid, nname);
+				}
 
-					foreach (var tex in Textures(node))
-						AddRef(nid, nname, "Texture", tex.Name, tex.Path, checkImageSize: true);
+				if (node.LocationValues.Type.Value == LocationValues.ParamaterType.NurbsCurve)
+					AddRef(nid, nname, "Curve", "location.nurbsCurve", node.LocationValues.NurbsCurve.FilePath);
 
-					var gpu = node.GpuParticles;
-					if (gpu.Enabled.Value)
+				if (node.GenerationLocationValues.Type.Value == GenerationLocationValues.ParameterType.Model &&
+					node.GenerationLocationValues.Model.ModelReference.Value == ModelReferenceType.File)
+					AddRef(nid, nname, "Model", "spawn.model", node.GenerationLocationValues.Model.Model);
+
+				if (node.SoundValues.Type.Value == SoundValues.ParamaterType.Use)
+					AddRef(nid, nname, "Sound", "sound", node.SoundValues.Sound.Wave);
+
+				foreach (var uv in UvTargets(node))
+				{
+					if (uv.Mode.Value == RendererCommonValues.UVType.Scroll &&
+						uv.Scroll.Size.X.Min == 0f && uv.Scroll.Size.X.Max == 0f &&
+						uv.Scroll.Size.Y.Min == 0f && uv.Scroll.Size.Y.Max == 0f)
 					{
-						AddRef(nid, nname, "Texture", "gpu.color", gpu.RenderMaterial.ColorTexture.Path, true);
-						AddRef(nid, nname, "Texture", "gpu.normal", gpu.RenderMaterial.NormalTexture.Path, true);
-						if (gpu.EmitShape.Shape.Value == GpuParticlesValues.EmitShapeParams.ShapeType.Model)
-							AddRef(nid, nname, "Model", "gpu.emit", gpu.EmitShape.ModelPath);
-						if (gpu.RenderShape.Shape.Value == GpuParticlesValues.RenderShapeParams.ShapeType.Model)
-							AddRef(nid, nname, "Model", "gpu.render", gpu.RenderShape.ModelPath);
+						Warn("zeroUvScroll", $"{nname} (uv.{uv.Slot}): UVScroll has zero scrollSize [0,0]; set scrollSize to texture pixel dimensions.", nid, nname);
 					}
+				}
+			}
 
-					if (node.RendererCommonValues.Material.Value == RendererCommonValues.MaterialType.File)
-						AddRef(nid, nname, "Material", "material", node.RendererCommonValues.MaterialFile.Path);
+			nodePath = null;
+			if (seenNodes == 0) warnings.Add("Effect has no child nodes under Root.");
+			AddRef(null, "Environment", "Texture", "environment.backgroundImage", Core.Environment.Background.BackgroundImage, checkImageSize: true);
 
-					if (node.DrawingValues.Type.Value == RendererValues.ParamaterType.Model &&
-						node.DrawingValues.Model.ModelReference.Value == ModelReferenceType.File)
+			var effectPath = Core.Root.GetFullPath() ?? string.Empty;
+			var nearby = new List<string>();
+			if (listNearby && !string.IsNullOrEmpty(effectPath))
+			{
+				var dir = Path.GetDirectoryName(effectPath);
+				if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+				{
+					var assetExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+						{ ".png", ".dds", ".tga", ".efkmat", ".efkmodel", ".fbx", ".glb", ".gltf", ".obj", ".mqo", ".efkcurve", ".wav" };
+					var options = new EnumerationOptions { RecurseSubdirectories = true,
+						IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+					foreach (var f in Directory.EnumerateFiles(dir, "*", options))
 					{
-						AddRef(nid, nname, "Model", "renderer.model", node.DrawingValues.Model.Model);
-						if (string.IsNullOrEmpty(node.DrawingValues.Model.Model.AbsolutePath))
-							warnings.Add($"{nname}: Model renderer uses ModelReference=File with no model path.");
-					}
-					else if (node.DrawingValues.Type.Value == RendererValues.ParamaterType.Model &&
-						node.DrawingValues.Model.ModelReference.Value == ModelReferenceType.ProceduralModel &&
-						node.DrawingValues.Model.Reference.Index < 0)
-					{
-						warnings.Add($"{nname}: Model renderer uses ProceduralModel with no model bound.");
-					}
-
-					if (node.LocationValues.Type.Value == LocationValues.ParamaterType.NurbsCurve)
-						AddRef(nid, nname, "Curve", "location.nurbsCurve", node.LocationValues.NurbsCurve.FilePath);
-
-					if (node.GenerationLocationValues.Type.Value == GenerationLocationValues.ParameterType.Model &&
-						node.GenerationLocationValues.Model.ModelReference.Value == ModelReferenceType.File)
-						AddRef(nid, nname, "Model", "spawn.model", node.GenerationLocationValues.Model.Model);
-
-					if (node.SoundValues.Type.Value == SoundValues.ParamaterType.Use)
-						AddRef(nid, nname, "Sound", "sound", node.SoundValues.Sound.Wave);
-
-					foreach (var uv in UvTargets(node))
-					{
-						if (uv.Mode.Value == RendererCommonValues.UVType.Scroll &&
-							uv.Scroll.Size.X.Min == 0f && uv.Scroll.Size.X.Max == 0f &&
-							uv.Scroll.Size.Y.Min == 0f && uv.Scroll.Size.Y.Max == 0f)
+						cancellationToken.ThrowIfCancellationRequested();
+						if (assetExts.Contains(Path.GetExtension(f)))
 						{
-							warnings.Add($"{nname} (uv.{uv.Slot}): UVScroll has zero scrollSize [0,0]; set scrollSize to texture pixel dimensions.");
+							nearby.Add(Path.GetRelativePath(dir, f).Replace('\\', '/'));
+							if (nearby.Count >= 100) break;
 						}
 					}
 				}
+			}
 
-				if (seenNodes == 0) warnings.Add("Effect has no child nodes under Root.");
-				AddRef(null, "Environment", "Texture", "environment.backgroundImage", Core.Environment.Background.BackgroundImage, checkImageSize: true);
-
-				var effectPath = Core.Root.GetFullPath() ?? string.Empty;
-				var nearby = new List<string>();
-				if (!string.IsNullOrEmpty(effectPath))
-				{
-					var dir = Path.GetDirectoryName(effectPath);
-					if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
-					{
-						var assetExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-							{ ".png", ".dds", ".tga", ".efkmat", ".efkmodel", ".fbx", ".glb", ".gltf", ".obj", ".mqo", ".efkcurve", ".wav" };
-						var options = new EnumerationOptions { RecurseSubdirectories = true,
-							IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
-						foreach (var f in Directory.EnumerateFiles(dir, "*", options))
-						{
-							cancellationToken.ThrowIfCancellationRequested();
-							if (assetExts.Contains(Path.GetExtension(f)))
-							{
-								nearby.Add(Path.GetRelativePath(dir, f).Replace('\\', '/'));
-								if (nearby.Count >= 100) break;
-							}
-						}
-					}
-				}
-
-				return new AssetDiagnostics(effectPath, refs.ToArray(), nearby.ToArray(), warnings.ToArray());
-			}, cancellationToken);
+			return new AssetDiagnostics(effectPath, refs.ToArray(), nearby.ToArray(), warnings.ToArray());
 		}
 	}
 }

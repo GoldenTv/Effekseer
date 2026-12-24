@@ -534,6 +534,118 @@ def exercise_textures(editor, directory):
     check(before == Path(result).read_bytes(), "failed texture operations leave existing file intact")
 
 
+def exercise_workflow(editor, directory):
+    call, reject = editor.call, editor.reject
+    call("new_effect", discardChanges=True)
+    call("set_camera", angleX=0, angleY=0, distance=8, focus=[0, 0, 0])
+    call("set_environment", gridShown=False, groundShown=False, backgroundColor=[8, 12, 16, 255])
+    broken = directory / "lost-keys.efkproj"
+    broken.write_text("""<?xml version="1.0" encoding="utf-8"?>
+<EffekseerProject><Root><Name>Root</Name><Children><Node><Name>Wind trails</Name>
+<ScalingValues><Type>5</Type><FCurve><Keys><Y><Key0><Frame>27</Frame><Value>3.54</Value>
+</Key0></Y></Keys></FCurve></ScalingValues><Children/></Node></Children></Root>
+<ToolVersion>1.80.8</ToolVersion><Version>3</Version><StartFrame>0</StartFrame>
+<EndFrame>120</EndFrame><IsLoop>False</IsLoop></EffekseerProject>""", encoding="utf-8")
+    opened = call("open_effect", path=str(broken), discardChanges=True)
+    issue = opened["curveWarnings"][0]
+    report = call("validate_effect")
+    check(not report["passed"] and issue in report["issues"] and issue["code"] == "emptyCurve"
+          and issue["channels"] == ["scale.x", "scale.y", "scale.z"]
+          and issue["id"] == opened["nodes"][1]["id"], "lost XYZ keys flagged on open and validation")
+    before = call("list_nodes")
+    keys = [dict(frame=0, value=1), dict(frame=27, value=3.54)]
+    nodes = [dict(name="Pivot", renderer="None", key="group"),
+             dict(name="Wind", parentKey="group", curves=[dict(channel="scale.y", timeline="Time", keys=keys)])]
+    reject("create_effect_from_json", nodes=nodes + [dict(parentKey="missing", name="Bad")])
+    reject("create_effect_from_json", nodes=[dict(id=issue["id"], name="Bad")])
+    result = call("create_effect_from_json", nodes=nodes, effectProperties={"Global.RandomSeed": 72})
+    node = result["nodes"][1]["node"]
+    check(result["history"]["undoCount"] == 1 and node["parentId"] == result["nodes"][0]["node"]["id"]
+          and call("validate_effect")["passed"], "JSON hierarchy, partial XYZ animation and single undo")
+    reject("create_effect_from_json", nodes=nodes)
+    call("undo")
+    check(call("list_nodes")["nodes"] == before["nodes"], "undo restores original hierarchy")
+    reject("create_effect_from_json", discardChanges=True, nodes=nodes + [dict(name="Bad", key="group")])
+    call("redo")
+    curve = call("inspect_curves_batch", ids=[node["id"]], channels=["scale.y"],
+                 sampleFrames=[0, 27], includeKeys=True)["curves"][0]
+    page = call("inspect_curves_batch", limit=1)
+    check(page["total"] == 3 and page["nextOffset"] == 1 and curve["keyCount"] == 2
+          and len(curve["keys"]) == 2 and abs(curve["samples"][1] - 3.54) < 1e-5
+          and call("inspect_curves_batch", offset=1, limit=1)["curves"][0]["channel"] == "scale.y",
+          "project curve filtering, sampling, handles and pagination")
+    reject("inspect_curves_batch", ids=["stale"])
+    reject("inspect_curves_batch", channels=["scale.bad"])
+    reject("inspect_curves_batch", limit=0)
+    baseline = directory / "before.efkefc"
+    call("save_effect", path=str(baseline))
+    call("open_effect", path=str(baseline))
+    check(call("inspect_curves_batch", channels=["scale.y"])["curves"][0]["keyCount"] == 2,
+          "JSON scale keys persist across reload")
+    mask = directory / "mask-uv.png"
+    call("generate_texture", path=str(mask), kind="solid", width=8, height=8)
+    node = call("list_nodes")["nodes"][-1]["id"]
+    call("set_texture", id=node, slot="alpha", path=str(mask))
+    call("set_curve", id=node, channel="alpha.uvStart.x", keys=keys)
+    check(call("inspect_curves_batch", channels=["alpha.uvStart.x"])["curves"][0]["keyCount"] == 2
+          and call("validate_effect")["passed"], "advanced UV curve on a single axis")
+    call("set_curve", id=node, channel="alpha.uvStart.x", keys=[])
+    check(any("alpha.uvStart.x" in issue.get("channels", []) for issue in call("validate_effect")["issues"]),
+          "empty advanced UV group detected")
+    call("set_texture", id=node, slot="alpha", path="")
+    check(call("validate_effect")["passed"], "disabled UV layer excluded from curve diagnostics")
+    call("create_effect_from_json", discardChanges=True, nodes=[dict(name="Unbound", renderer="Model"),
+         dict(name="Empty", renderer="None"), dict(name="Flat", properties={"ScalingValues.Fixed.Scale": [0, 0, 0]})])
+    issues = {i["code"]: i for i in call("validate_effect")["issues"]}
+    check(issues["missingModel"]["path"] == "/0" and issues["emptyLeaf"]["path"] == "/1"
+          and issues["zeroScale"]["path"] == "/2", "node paths for model, renderer and scale warnings")
+    call("open_effect", path=str(baseline), discardChanges=True)
+
+    for kind in ("slash", "vortex", "crystal"):
+        mesh = call("generate_mesh", kind=kind, path=str(directory / (kind + ".efkmodel")))
+        check(mesh["frames"] == 1 and mesh["trianglesPerFrame"] > 0 and Path(mesh["path"]).stat().st_size
+              == 24 + mesh["verticesPerFrame"] * 60 + mesh["trianglesPerFrame"] * 12, kind + " model layout")
+    custom = directory / "animated.efkmodel"
+    xyz = [[-1, -1, 0], [1, -1, 0], [0, 1, 0]]
+    args = dict(path=str(custom), kind="custom", vertices=xyz, triangles=[[0, 1, 2]], uvs=[[0, 1], [1, 1], [.5, 0]])
+    model = call("generate_mesh", **args, additionalFrames=[xyz[:2] + [[0, 2, 0]]])
+    data = custom.read_bytes()
+    check(model["frames"] == 2 and struct.unpack_from("<ifiii", data) == (5, 1, 1, 2, 3)
+          and struct.unpack_from("<3f", data, 32) == (0, 0, 1), "animated indexed mesh and normal")
+    reject("generate_mesh", **args)
+    reject("generate_mesh", **args, additionalFrames=[[[0, 0, 0]] * 3], overwrite=True)
+    reject("generate_mesh", **dict(args, triangles=[[0, 1, 3]]), overwrite=True)
+    check(custom.read_bytes() == data, "failed mesh writes preserve output")
+    for kind in ("slash", "vortex", "animated", "crystal"):
+        call("create_effect_from_json", discardChanges=True, nodes=[dict(name="Blade", renderer="Model",
+             rendererSettings=dict(modelPath=str(directory / (kind + ".efkmodel")), culling="Double"))])
+        check(call("validate_effect")["passed"] and call("analyze_frames", frames=[4])["frames"][0]["visiblePixels"] > 0,
+              kind + " bound and visible in the viewer")
+    candidate = directory / "after.efkefc"
+    call("save_effect", path=str(candidate))
+    call("animation_timeline", action="seek", frame=4)
+    call("add_node", name="Pending", parentId=call("get_capabilities")["rootId"])
+    state = call("list_nodes"), call("get_undo_stack"), call("animation_timeline"), call("get_camera")
+    opts = dict(baselinePath=str(baseline), frames=[4, 27], width=96, height=80)
+    same = call("compare_effects", **opts, candidatePath=str(baseline))
+    sheet = directory / "comparison.png"
+    diff = call("compare_effects", **opts, candidatePath=str(candidate), outputPath=str(sheet))
+    live = call("compare_effects", **opts)
+    check(same["withinTolerance"] and same["maxMeanRgbError"] == 0
+          and not diff["withinTolerance"] and live["maxMeanRgbError"] > 0
+          and struct.unpack_from(">II", sheet.read_bytes(), 16) == (288, 160)
+          and all(row["candidate"]["drawCalls"] > 0 and row["candidate"]["vertices"] > 0
+                  and row["delta"]["vertices"] == row["candidate"]["vertices"] - row["baseline"]["vertices"]
+                  for row in diff["frames"]), "detached file/live comparison, RGB difference sheet and render counters")
+    reject("compare_effects", **opts, outputPath=str(sheet))
+    reject("compare_effects", **dict(opts, frames=[-1]))
+    invalid = directory / "invalid.efkproj"
+    invalid.write_text("not an effect" * 10)
+    reject("compare_effects", **opts, candidatePath=str(invalid))
+    check(state == (call("list_nodes"), call("get_undo_stack"), call("animation_timeline"), call("get_camera")),
+          "comparison preserves unsaved edits, live IDs, history, camera and playback")
+
+
 def exercise_materials(editor, directory):
     repo = Path(__file__).resolve().parents[1]
     sources = sorted(p for root in ["TestData", "ResourceData"] for p in (repo / root).rglob("*.efkmat"))
@@ -620,6 +732,7 @@ def main():
             exercise_authoring(editor, work)
             exercise_editor(editor, work)
             exercise_textures(editor, work)
+            exercise_workflow(editor, work)
             remaining = set(editor.call("get_capabilities")["tools"]) - editor.succeeded
             check(not remaining, f"{len(editor.succeeded)} tools called successfully, missing {sorted(remaining)}")
         finally:

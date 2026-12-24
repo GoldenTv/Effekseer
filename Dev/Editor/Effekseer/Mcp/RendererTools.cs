@@ -409,19 +409,25 @@ namespace Effekseer.Mcp
 
 		record UvTarget(string Slot, Value.Enum<UVType> Mode, RendererCommonValues.UVFixedParamater Fixed,
 			RendererCommonValues.UVAnimationParamater Anim, Value.Enum<RendererCommonValues.FlipbookInterpolationType> Interp,
-			RendererCommonValues.UVScrollParamater Scroll);
+			RendererCommonValues.UVScrollParamater Scroll, RendererCommonValues.UVFCurveParamater Curve, bool LayerEnabled = true);
 
 		static IEnumerable<UvTarget> UvTargets(Node node)
 		{
 			var rc = node.RendererCommonValues;
-			yield return new UvTarget("color", rc.UV, rc.UVFixed, rc.UVAnimation.AnimationParams, rc.UVAnimation.FlipbookInterpolationType, rc.UVScroll);
+			yield return new UvTarget("color", rc.UV, rc.UVFixed, rc.UVAnimation.AnimationParams, rc.UVAnimation.FlipbookInterpolationType, rc.UVScroll,
+				rc.UVFCurve);
 			var adv = node.AdvancedRendererCommonValuesValues;
-			yield return new UvTarget("alpha", adv.AlphaTextureParam.UV, adv.AlphaTextureParam.UVFixed, adv.AlphaTextureParam.UVAnimation, null, adv.AlphaTextureParam.UVScroll);
-			yield return new UvTarget("uvDistortion", adv.UVDistortionTextureParam.UV, adv.UVDistortionTextureParam.UVFixed, adv.UVDistortionTextureParam.UVAnimation, null, adv.UVDistortionTextureParam.UVScroll);
+			yield return new UvTarget("alpha", adv.AlphaTextureParam.UV, adv.AlphaTextureParam.UVFixed, adv.AlphaTextureParam.UVAnimation, null, adv.AlphaTextureParam.UVScroll,
+				adv.AlphaTextureParam.UVFCurve, adv.AlphaTextureParam.Enabled.Value);
+			yield return new UvTarget("uvDistortion", adv.UVDistortionTextureParam.UV, adv.UVDistortionTextureParam.UVFixed, adv.UVDistortionTextureParam.UVAnimation, null, adv.UVDistortionTextureParam.UVScroll,
+				adv.UVDistortionTextureParam.UVFCurve, adv.UVDistortionTextureParam.Enabled.Value);
 			var bt = adv.BlendTextureParams;
-			yield return new UvTarget("blend", bt.BlendTextureParam.UV, bt.BlendTextureParam.UVFixed, bt.BlendTextureParam.UVAnimation, null, bt.BlendTextureParam.UVScroll);
-			yield return new UvTarget("blendAlpha", bt.BlendAlphaTextureParam.UV, bt.BlendAlphaTextureParam.UVFixed, bt.BlendAlphaTextureParam.UVAnimation, null, bt.BlendAlphaTextureParam.UVScroll);
-			yield return new UvTarget("blendUvDistortion", bt.BlendUVDistortionTextureParam.UV, bt.BlendUVDistortionTextureParam.UVFixed, bt.BlendUVDistortionTextureParam.UVAnimation, null, bt.BlendUVDistortionTextureParam.UVScroll);
+			yield return new UvTarget("blend", bt.BlendTextureParam.UV, bt.BlendTextureParam.UVFixed, bt.BlendTextureParam.UVAnimation, null, bt.BlendTextureParam.UVScroll,
+				bt.BlendTextureParam.UVFCurve, bt.Enabled.Value);
+			yield return new UvTarget("blendAlpha", bt.BlendAlphaTextureParam.UV, bt.BlendAlphaTextureParam.UVFixed, bt.BlendAlphaTextureParam.UVAnimation, null, bt.BlendAlphaTextureParam.UVScroll,
+				bt.BlendAlphaTextureParam.UVFCurve, bt.Enabled.Value && bt.EnableBlendAlphaTexture.Value);
+			yield return new UvTarget("blendUvDistortion", bt.BlendUVDistortionTextureParam.UV, bt.BlendUVDistortionTextureParam.UVFixed, bt.BlendUVDistortionTextureParam.UVAnimation, null, bt.BlendUVDistortionTextureParam.UVScroll,
+				bt.BlendUVDistortionTextureParam.UVFCurve, bt.Enabled.Value && bt.EnableBlendUVDistortionTexture.Value);
 		}
 
 		static UvInfo ReadUv(Node node, UvTarget t) => new UvInfo(

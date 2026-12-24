@@ -9,6 +9,141 @@ Start with `get_capabilities` and `list_nodes`. Replace the example IDs below
 with live IDs. Refresh them after creating, opening or importing a document.
 Each example shows the arguments for one MCP tool call.
 
+## Validate a project and inspect its curves
+
+`open_effect` returns `curveWarnings` after Core parses the document.
+Call `validate_effect` with `{}` after edits and again after reopening the
+saved file. The report includes node and active channel counts, key totals,
+asset reference counts, `passed` and a list of issues. Each node issue
+identifies the node by ID, name and tree path. Use `checkAssets: false`
+to skip the asset scan. Checks also cover missing renderers on leaf nodes,
+zero scale, invalid lifetime ranges, GPU parameters and LOD masks.
+
+An `emptyCurve` warning means that every channel controlled by an active
+F-curve selector has zero keys. A scale animation using only Y is valid.
+In particular, a legacy XML file with keys under `ScalingValues/FCurve/Keys`
+can load successfully and still lose all three axes. The expected path
+is `ScalingValues/FCurve/FCurve/Keys`. Inspect the loaded values before
+saving over the source. Validation reports possible problems and never
+repairs or overwrites a file.
+
+Call `inspect_curves_batch` with `{}` for active channels across the tree,
+or request a subset with samples.
+
+```json
+{
+  "channels": ["scale.x", "scale.y", "scale.z"],
+  "sampleFrames": [0, 27, 58],
+  "includeKeys": true
+}
+```
+
+Each row includes the node, channel, timeline, key count and first and
+last key frames when present. Samples follow input order. Use up to 32
+sample positions in the channel's units, frames for `Time` and lifetime
+percentages for `Percent`. Set `activeOnly: false` to include dormant
+channels. Filter nodes with `ids`. Follow `nextOffset` using `offset`
+with the same filters. The default limit is 1024 channels, maximum 4096.
+Detailed output supports up to 32768 keys per page.
+
+For advanced texture UVs, prefix `uvStart.x`, `uvStart.y`, `uvSize.x` or
+`uvSize.y` with `alpha.`, `uvDistortion.`, `blend.`, `blendAlpha.` or
+`blendUvDistortion.`. Enable the slot with `set_texture` to activate its
+curves. The main color texture uses the unprefixed names.
+
+## Build a complete tree with create_effect_from_json
+
+Pass a JSON object with ordered node specs. The editor constructs the nodes
+and keys through Core. The operation replaces the current hierarchy in one
+undo step and retains the file path, timeline and unspecified global settings.
+Use `new_effect` first for a blank document. Save pending edits first.
+Replacing an unsaved hierarchy requires explicit `discardChanges: true`.
+No file is written until you call `save_effect`.
+
+```json
+{
+  "effectProperties": {"Global.RandomSeed": 72},
+  "nodes": [
+    {"name": "Pivot", "key": "root", "renderer": "None"},
+    {
+      "name": "Wind trails", "parentKey": "root", "renderer": "Sprite",
+      "curves": [{
+        "channel": "scale.y", "timeline": "Time", "sampling": 1,
+        "keys": [{"frame": 0, "value": 1.1}, {"frame": 27, "value": 3.54}, {"frame": 58, "value": 3.23}]
+      }]
+    }
+  ]
+}
+```
+
+Use the same fields as `configure_nodes_batch` for 1–256 nodes. Omit
+`id` and `parentId`. Omit `parentKey` at the top level. Child nodes refer
+to an earlier unique `key`. On failure the original tree, effect properties
+and redo history survive. The result identifies new nodes in input order.
+
+## Generate static or animated geometry
+
+`generate_mesh` produces an editable project's external `.efkmodel` asset.
+Use an existing local directory and give an absolute path for unsaved
+projects. In a saved project, paths can be relative to its directory.
+The following Python calls use the smoke test's `editor.call` helper.
+
+```python
+call = editor.call
+blade = call("generate_mesh", kind="slash", path="arc.efkmodel",
+             radius=2.5, width=0.6, arcDegrees=170, segments=80)
+call("configure_nodes_batch", nodes=[dict(
+    parentId=call("get_capabilities")["rootId"], name="Arc", renderer="Model",
+    rendererSettings=dict(modelPath=blade["path"], culling="Double"))])
+call("generate_mesh", kind="vortex", path="wind.efkmodel",
+     radius=1.5, width=0.25, height=4, turns=2.5, segments=96)
+call("generate_mesh", kind="crystal", path="ice.efkmodel", radius=0.4, height=2, segments=6)
+call("generate_mesh", kind="custom", path="moving.efkmodel",
+     vertices=[[-1, 0, 0], [1, 0, 0], [0, 1, 0]], triangles=[[0, 1, 2]],
+     uvs=[[0, 1], [1, 1], [0.5, 0]], colors=[[255, 255, 255, 255]] * 3,
+     additionalFrames=[[[-1, 0, 0], [1, 0, 0], [0, 2, 0]]])
+```
+
+The slash lies in XY. The vortex and crystal rise along +Y. Use 3–1024
+segments and a band width smaller than the radius. For custom geometry,
+provide 3–65535 XYZ vertices and 1–131072 zero-based triangles. Winding
+determines the normals. Duplicate vertices at hard edges and UV seams.
+Optional UV pairs and RGBA bytes are per vertex. Each extra frame supplies
+new positions with the same topology. The limit is 256 frames and one million
+vertices plus triangles summed over all frames. Degenerate triangles and
+unused vertices are rejected. File replacement requires `overwrite: true`
+and takes place only after every frame succeeds.
+
+## Compare versions without switching documents
+
+Call `compare_effects` on two saved projects, or omit `candidatePath` to
+compare with the current in-memory effect including unsaved edits.
+
+```json
+{
+  "baselinePath": "before.efkproj", "candidatePath": "after.efkefc",
+  "frames": [12, 27, 60], "width": 480, "height": 270,
+  "seed": 1, "tolerance": 0.005, "outputPath": "comparison.png"
+}
+```
+
+Both saved formats are loaded into isolated copies of Core and exported
+from their editable data. Each pair uses the same camera, environment, seed
+and default preview behavior. Set equal project seeds for reproducibility.
+The active document, history and playback stay in place. The optional PNG
+has one row per requested frame and three columns showing the baseline,
+candidate and absolute RGB difference. Use `overwrite: true` to replace it.
+
+Each row reports changed pixel count, mean absolute RGB error normalized
+to 0–1, instance count, draw calls, vertices and sampled CPU time in
+microseconds. GPU time is included when available. Deltas are candidate
+minus baseline. `withinTolerance` checks only the maximum frame error.
+Use repeated runs on target hardware to assess timing.
+
+Use local project files up to 64 MiB, 1–16 frame indices from 0 to 10000
+with a sum up to 32000, and 16–2048 pixels per axis. The optional PNG
+sheet fits within 4096 × 4096 pixels. Omit `outputPath` for metrics alone.
+
 ## Create a hierarchy with configure_nodes_batch
 
 ```json

@@ -49,7 +49,7 @@ namespace Effekseer.Mcp
 		}
 
 		[McpServerTool(Name = "open_effect", Destructive = true, OpenWorld = false, UseStructuredContent = true)]
-		[Description("Open an existing .efkefc or .efkproj file in the editor. Fails if the active effect has unsaved changes unless discardChanges is true.")]
+		[Description("Open an existing .efkefc or .efkproj file in the editor. Returns curveWarnings for active empty or invalid F-curves. Use validate_effect for a full audit. Unsaved changes require discardChanges=true.")]
 		public Task<EffectSnapshot> OpenEffect(string path, CancellationToken cancellationToken, bool discardChanges = false)
 		{
 			return editor.InvokeAsync(() =>
@@ -62,7 +62,8 @@ namespace Effekseer.Mcp
 				if (!Core.LoadFrom(target)) throw new McpException($"Failed to load effect file: {target}");
 				GUI.RecentFiles.AddRecentFile(target);
 				return new EffectSnapshot(FileName, Core.IsChanged,
-					Walk(Core.Root).Select(entry => Describe(entry.Node, entry.Path)).ToList());
+					Walk(Core.Root).Select(entry => Describe(entry.Node, entry.Path)).ToList(),
+					InspectDocumentCurves().ToArray());
 			}, cancellationToken);
 		}
 

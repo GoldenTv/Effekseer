@@ -150,9 +150,11 @@ namespace Effekseer.GUI
 		[DllImport("Viewer", CallingConvention = CallingConvention.Cdecl)]
 		static extern int CaptureViewportPng(HandleRef device, HandleRef view, [Out] byte[] output, int capacity);
 
-		public static ReadOnlyMemory<byte> CaptureViewport()
+		public static ReadOnlyMemory<byte> CaptureViewport() => CaptureImage(MainViewImage);
+
+		internal static ReadOnlyMemory<byte> CaptureImage(swig.RenderImage image)
 		{
-			var pixels = (long)MainViewImage.GetWidth() * MainViewImage.GetHeight();
+			var pixels = (long)image.GetWidth() * image.GetHeight();
 			if (pixels <= 0 || pixels > 16 * 1024 * 1024)
 			{
 				throw new InvalidOperationException("Open the viewport and keep its size below 16 megapixels.");
@@ -160,7 +162,7 @@ namespace Effekseer.GUI
 
 			var buffer = new byte[pixels * 5 + 1024];
 			var size = CaptureViewportPng(swig.GraphicsDevice.getCPtr(HardwareDevice.GraphicsDevice),
-				swig.RenderImage.getCPtr(MainViewImage), buffer, buffer.Length);
+				swig.RenderImage.getCPtr(image), buffer, buffer.Length);
 			if (size == 0) throw new InvalidOperationException("Could not capture the rendered viewport.");
 			return buffer.AsMemory(0, size);
 		}

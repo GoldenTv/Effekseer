@@ -1084,6 +1084,35 @@ namespace Effekseer
 			return nodeRoot;
 		}
 
+		// Loading a project mutates static settings and clears command history. Keep those
+		// changes inside a short-lived copy of Core. Only runtime bytes cross the boundary.
+		public static byte[] ExportDetached(string path, float magnification)
+		{
+			var context = new System.Runtime.Loader.AssemblyLoadContext("Effekseer preview", isCollectible: true);
+			var culture = System.Threading.Thread.CurrentThread.CurrentCulture;
+			try
+			{
+				var assembly = context.LoadFromAssemblyPath(typeof(Core).Assembly.Location);
+				var method = assembly.GetType(typeof(Core).FullName, true).GetMethod(nameof(ExportPreviewFile),
+					System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+				return method.CreateDelegate<Func<string, float, byte[]>>()(path, magnification);
+			}
+			finally
+			{
+				System.Threading.Thread.CurrentThread.CurrentCulture = culture;
+				context.Unload();
+			}
+		}
+
+		static byte[] ExportPreviewFile(string path, float magnification)
+		{
+			// Do not initialize editor scripts or persist user preferences for a preview.
+			option = new OptionValues();
+			environments = new EnvironmentValues();
+			if (!LoadFrom(path)) throw new System.IO.InvalidDataException("Cannot load effect for preview.");
+			return new Binary.Exporter().Export(Root, magnification);
+		}
+
 		public static bool LoadFrom(string path)
 		{
 			var fullpath = System.IO.Path.GetFullPath(path);

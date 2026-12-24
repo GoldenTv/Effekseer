@@ -186,30 +186,14 @@ namespace Effekseer.GUI
 			IsRequiredToReload = false;
 		}
 
-		unsafe swig.Effect LoadPreview(NodeRoot root)
+		unsafe swig.Effect LoadPreview(byte[] data, string path)
 		{
-			var data = new Binary.Exporter().Export(root);
 			fixed (byte* p = data)
-				return effectFactory.LoadEffect(new IntPtr(p), data.Length, Utils.Misc.BackSlashToSlash(root.GetFullPath()));
+				return effectFactory.LoadEffect(new IntPtr(p), data.Length, Utils.Misc.BackSlashToSlash(path));
 		}
 
-		public swig.EffectRecorder CreateOffscreenRecorder(string path, swig.RecordingParameter recordingParameter, int width, int height,
-			string materialPath = null, bool backgroundOnly = false)
+		swig.EffectRendererParameter OffscreenParameters(int width, int height)
 		{
-			var root = backgroundOnly ? NodeRoot.EmptyPreview() : materialPath == null ? null :
-				NodeRoot.MaterialPreview(materialPath, ViewPointController.GetDistance() * 0.85f);
-			if (root == null) EnsureEffectLoaded();
-			using var preview = root == null ? null : LoadPreview(root);
-			if (root != null && preview == null) throw new InvalidOperationException("Could not load detached preview.");
-			using var behavior = preview == null ? EffectRenderer.GetBehavior() : new swig.ViewerEffectBehavior();
-
-			var dir = System.IO.Path.GetDirectoryName(path);
-			var fileWExt = System.IO.Path.GetFileNameWithoutExtension(path);
-			var ext = System.IO.Path.GetExtension(path);
-
-			recordingParameter.SetPath(dir + "/" + fileWExt);
-			recordingParameter.SetExt(ext);
-
 			var origSize = ViewPointController.GetScreenSize();
 			try
 			{
@@ -251,34 +235,84 @@ namespace Effekseer.GUI
 				};
 				param.Distortion = (swig.DistortionType)(int)Core.Option.DistortionType.Value;
 				param.RenderingMethod = (swig.RenderingMethodType)(int)Core.Option.RenderingMode.Value;
-
-				var size = new swig.Vector2I(width, height);
-				var recorder = new swig.EffectRecorder();
-				if (recorder.Begin(
-						EffectRenderer.GetSquareMaxCount(),
-						param,
-						size,
-						hardwareDevice.GraphicsDevice,
-						effectSetting,
-						recordingParameter,
-						size,
-						EffectRenderer.GetIsSRGBMode(),
-						behavior,
-						EffectRenderer.GetExternalModels(),
-						EffectRenderer.GetPostEffectParameter(),
-						preview ?? EffectRenderer.GetEffect()))
-				{
-					return recorder;
-				}
-
-				recorder.Dispose();
-				return null;
+				return param;
 			}
 			finally
 			{
 				ViewPointController.SetScreenSize(origSize.X, origSize.Y);
 				ViewPointController.Update();
 			}
+		}
+
+		public swig.EffectRecorder CreateOffscreenRecorder(string path, swig.RecordingParameter recordingParameter, int width, int height,
+			string materialPath = null, bool backgroundOnly = false)
+		{
+			var root = backgroundOnly ? NodeRoot.EmptyPreview() : materialPath == null ? null :
+				NodeRoot.MaterialPreview(materialPath, ViewPointController.GetDistance() * 0.85f);
+			if (root == null) EnsureEffectLoaded();
+			using var preview = root == null ? null : LoadPreview(new Binary.Exporter().Export(root), root.GetFullPath());
+			if (root != null && preview == null) throw new InvalidOperationException("Could not load detached preview.");
+			using var behavior = preview == null ? EffectRenderer.GetBehavior() : new swig.ViewerEffectBehavior();
+
+			var dir = System.IO.Path.GetDirectoryName(path);
+			var fileWExt = System.IO.Path.GetFileNameWithoutExtension(path);
+			var ext = System.IO.Path.GetExtension(path);
+
+			recordingParameter.SetPath(dir + "/" + fileWExt);
+			recordingParameter.SetExt(ext);
+
+			using var param = OffscreenParameters(width, height);
+			var size = new swig.Vector2I(width, height);
+			var recorder = new swig.EffectRecorder();
+			if (recorder.Begin(
+					EffectRenderer.GetSquareMaxCount(),
+					param,
+					size,
+					hardwareDevice.GraphicsDevice,
+					effectSetting,
+					recordingParameter,
+					size,
+					EffectRenderer.GetIsSRGBMode(),
+					behavior,
+					EffectRenderer.GetExternalModels(),
+					EffectRenderer.GetPostEffectParameter(),
+					preview ?? EffectRenderer.GetEffect()))
+			{
+				return recorder;
+			}
+
+			recorder.Dispose();
+			return null;
+		}
+
+		public record PreviewFrame(byte[] Png, int Instances, int DrawCalls, int Vertices, int CpuMicroseconds, int? GpuMicroseconds);
+
+		// Use a separate renderer so comparisons never seek, pause or replace the live viewer.
+		public PreviewFrame RenderPreview(byte[] data, string path, int width, int height, int frame, int seed)
+		{
+			using var effect = LoadPreview(data, path) ?? throw new InvalidOperationException("Could not load preview.");
+			using var renderer = new swig.EffectRenderer();
+			var device = hardwareDevice.GraphicsDevice;
+			if (!renderer.Initialize(device, null, effectSetting, EffectRenderer.GetSquareMaxCount(), EffectRenderer.GetIsSRGBMode()))
+				throw new InvalidOperationException("Could not initialize the preview renderer.");
+			using var target = swig.RenderImage.Create(device);
+			target.Resize(width, height);
+			using var size = new swig.Vector2I(width, height);
+			renderer.ResizeScreen(size);
+			using var param = OffscreenParameters(width, height);
+			renderer.SetParameter(param);
+			renderer.SetEffect(effect);
+			using var behavior = new swig.ViewerEffectBehavior();
+			renderer.SetBehavior(behavior);
+			using var post = EffectRenderer.GetPostEffectParameter();
+			renderer.SetPostEffectParameter(post);
+			renderer.RandomSeed = seed;
+			renderer.PlayEffect();
+			renderer.Update(frame);
+			renderer.Render(target);
+			int gpu = renderer.GetGpuTime();
+			return new PreviewFrame(Manager.CaptureImage(target).ToArray(), renderer.GetInstanceCount(),
+				renderer.GetAndResetDrawCall(), renderer.GetAndResetVertexCount(), renderer.GetCpuTime(), gpu > 0 ? gpu : null);
 		}
 
 		public swig.EffectRecorder RecordSprite(string path, swig.RecordingParameter recordingParameter)
